@@ -493,9 +493,14 @@
                   <label>当前分支</label>
                   <select id="selGitBranch" class="rog-select wide"></select>
                   <button id="btnGitCheckout" class="btn btn-sm btn-ghost">切换</button>
+                  <button id="btnGitDeleteBranch" class="btn btn-sm btn-ghost" title="仅允许删除 0 个独有未合并提交的空分支">🗑 删除空分支</button>
                 </div>
                 <div class="control-group">
                   <input id="inpGitNewBranch" type="text" placeholder="新分支名..." class="rog-input" style="width:125px"/>
+                  <label class="git-check-row" style="font-size:11px" title="新建本地分支的同时同步推送创建到 GitHub 远端 origin">
+                    <input id="chkGitCreateSyncRemote" type="checkbox" checked />
+                    <span>同步建到远端</span>
+                  </label>
                   <button id="btnGitCreateBranch" class="btn btn-sm btn-ghost">+ 新建分支</button>
                 </div>
                 <span id="gitSyncBadge" class="pill pill-dim">↑0 ↓0</span>

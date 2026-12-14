@@ -464,6 +464,8 @@ function createServer({ engine, onShutdownRequest = null }) {
         return gitMgr.push(params);
       case "git.checkout":
         return gitMgr.checkout(params);
+      case "git.deleteBranch":
+        return gitMgr.deleteBranch(params);
       case "git.stash":
         return gitMgr.stash(params);
       case "host.checkUpdate":

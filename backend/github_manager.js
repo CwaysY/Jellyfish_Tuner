@@ -15,6 +15,7 @@ const GCM_EXE = "D:\\Git\\mingw64\\bin\\git-credential-manager.exe";
 const COMMIT_HASH_RE = /^[0-9a-fA-F]{4,40}$/;
 const HOST_BRANCH = "Host_Win";
 const FIRMWARE_PROTECTED_BRANCHES = new Set(["chassis", "sim", "nav", "autoaim", "main", "master"]);
+const CORE_PROTECTED_BRANCHES = new Set([...FIRMWARE_PROTECTED_BRANCHES, HOST_BRANCH]);
 
 function execFileAsync(exe, args, { cwd = undefined, env = undefined, input = null, timeout = 30000 } = {}) {
   return new Promise((resolve, reject) => {
@@ -301,24 +302,49 @@ class GitHubGitManager {
     return env;
   }
 
+  _isLocalProxyConnectError(errMsg) {
+    return /Failed to connect to .* via 127\.0\.0\.1|Proxy CONNECT|Could not resolve proxy|port \d+.*Could not connect/i.test(String(errMsg || ""));
+  }
+
+  _execGitOnce(finalArgs, { useCredHelper = false, timeout = 30000, clearProxyEnv = false } = {}) {
+    const env = this._gitEnv(useCredHelper);
+    if (clearProxyEnv) {
+      delete env.HTTP_PROXY; delete env.HTTPS_PROXY; delete env.ALL_PROXY;
+      delete env.http_proxy; delete env.https_proxy; delete env.all_proxy;
+    }
+    return execFileAsync("git", finalArgs, { env, timeout });
+  }
+
   async _runGit(args, { repoTarget = "firmware", useCredHelper = false, timeout = 30000, logCmd = false } = {}) {
     const dir = this._ensureRepoPath(repoTarget);
     const tag = this._normalizeTarget(repoTarget) === "host" ? "[Host_Win]" : "[固件]";
     const helperPath = CRED_HELPER.replace(/\\/g, "/");
-    const finalArgs = [
-      "-C", dir,
-      "-c", "core.quotepath=false",
-      ...(useCredHelper && this.session.token ? ["-c", `credential.helper=!node "${helperPath}"`] : []),
-      ...args,
-    ];
+    const credArgs = useCredHelper && this.session.token ? ["-c", `credential.helper=!node "${helperPath}"`] : [];
+    const finalArgs = ["-C", dir, "-c", "core.quotepath=false", ...credArgs, ...args];
     try {
-      const res = await execFileAsync("git", finalArgs, {
-        env: this._gitEnv(useCredHelper),
-        timeout,
-      });
+      const res = await this._execGitOnce(finalArgs, { useCredHelper, timeout });
       if (logCmd) this._pushCmdLog(`${tag} git ${args.join(" ")}`, res.stdout || res.stderr || "OK", false);
       return res;
     } catch (e) {
+      if (useCredHelper && this._isLocalProxyConnectError(e.message)) {
+        const directArgs = [
+          "-C", dir,
+          "-c", "core.quotepath=false",
+          "-c", "http.proxy=",
+          "-c", "https.proxy=",
+          "-c", "http.https://github.com/.proxy=",
+          ...credArgs,
+          ...args,
+        ];
+        try {
+          const res = await this._execGitOnce(directArgs, { useCredHelper, timeout, clearProxyEnv: true });
+          this._pushCmdLog(`${tag} git ${args.join(" ")} (已自动绕过不可达本地代理直连 GitHub)`, res.stdout || res.stderr || "OK", false);
+          return res;
+        } catch (e2) {
+          if (logCmd) this._pushCmdLog(`${tag} git ${args.join(" ")}`, e2.message, true);
+          throw e2;
+        }
+      }
       if (logCmd) this._pushCmdLog(`${tag} git ${args.join(" ")}`, e.message, true);
       throw e;
     }
@@ -456,7 +482,7 @@ class GitHubGitManager {
       behind = Number(parts[1] || 0);
     } catch {}
 
-    // 3. Branches list
+    // 3. Branches list + unique commit counts (for safe empty-branch deletion indicator)
     const { stdout: refOut } = await this._runGit([
       "for-each-ref",
       "--sort=-committerdate",
@@ -466,14 +492,49 @@ class GitHubGitManager {
     ], { repoTarget: target });
     const localBranches = [];
     const remoteBranches = [];
+    const allSurvivingPool = [];
     for (const ln of refOut.split(/\r?\n/)) {
       if (!ln.trim()) continue;
       const [name, fullRef, sha, up, subj] = ln.split("\t");
       if (fullRef.startsWith("refs/heads/")) {
-        localBranches.push({ name, sha, upstream: up || null, current: name === branch, subject: subj || "" });
+        allSurvivingPool.push(fullRef);
+        localBranches.push({ name, fullRef, sha, upstream: up || null, current: name === branch, subject: subj || "" });
       } else if (fullRef.startsWith("refs/remotes/") && !name.endsWith("/HEAD")) {
-        remoteBranches.push({ name, sha, subject: subj || "" });
+        allSurvivingPool.push(fullRef);
+        remoteBranches.push({ name, fullRef, sha, subject: subj || "" });
       }
+    }
+    const defaultBr = this.lastRepoCache?.defaultBranch || null;
+    const annotateEmptiness = async (bName, isCurrent) => {
+      const otherRefs = allSurvivingPool.filter((r) => r !== `refs/heads/${bName}` && r !== `refs/remotes/origin/${bName}`);
+      const isProtected = CORE_PROTECTED_BRANCHES.has(bName) || (defaultBr ? bName === defaultBr : false);
+      let uniqueCommits = -1;
+      if (otherRefs.length > 0) {
+        try {
+          let cnt = 0;
+          if (allSurvivingPool.includes(`refs/heads/${bName}`)) {
+            cnt = Math.max(cnt, Number((await this._runGit(["rev-list", "--count", `refs/heads/${bName}`, "--not", ...otherRefs], { repoTarget: target })).stdout.trim()));
+          }
+          if (allSurvivingPool.includes(`refs/remotes/origin/${bName}`)) {
+            cnt = Math.max(cnt, Number((await this._runGit(["rev-list", "--count", `refs/remotes/origin/${bName}`, "--not", ...otherRefs], { repoTarget: target })).stdout.trim()));
+          }
+          uniqueCommits = cnt;
+        } catch {
+          uniqueCommits = -1;
+        }
+      }
+      return {
+        protected: isProtected,
+        uniqueCommits,
+        empty: Boolean(!isCurrent && !isProtected && uniqueCommits === 0),
+      };
+    };
+    for (const b of localBranches) {
+      Object.assign(b, await annotateEmptiness(b.name, b.current));
+    }
+    for (const b of remoteBranches) {
+      const shortName = b.name.replace(/^[^/]+\//, "");
+      Object.assign(b, await annotateEmptiness(shortName, shortName === branch));
     }
 
     // 4. Working tree status (--porcelain=v1)
@@ -580,9 +641,12 @@ class GitHubGitManager {
     const target = this._normalizeTarget(repoTarget);
     this._ensureRepoPath(target);
     const safeLimit = Math.max(10, Math.min(200, Number(limit) || 70));
+    const branchArg = target === "host"
+      ? (allBranches ? ["--branches"] : [String(branch || "HEAD")])
+      : (allBranches ? ["--all"] : [String(branch || "HEAD")]);
     const args = [
       "log",
-      ...(allBranches && target === "firmware" ? ["--all"] : [String(branch || "HEAD")]),
+      ...branchArg,
       "--topo-order",
       "-n", String(safeLimit),
       "--date=format:%Y-%m-%d %H:%M",
@@ -762,22 +826,174 @@ class GitHubGitManager {
     const curBranch = (await this._runGit(["rev-parse", "--abbrev-ref", "HEAD"], { repoTarget: target })).stdout.trim();
     const pushBranch = branch || curBranch;
     this._assertDecoupledBranch(target, pushBranch);
-    const args = ["push", ...(setUpstream ? ["-u"] : []), rem, pushBranch];
+    let needSetUpstream = Boolean(setUpstream);
+    if (!needSetUpstream && rem === "origin") {
+      try {
+        await this._runGit(["rev-parse", "--abbrev-ref", `${pushBranch}@{u}`], { repoTarget: target });
+      } catch {
+        needSetUpstream = true;
+      }
+    }
+    const args = ["push", ...(needSetUpstream ? ["-u"] : []), rem, pushBranch];
     const res = await this._runGit(args, { repoTarget: target, useCredHelper: rem === "origin", timeout: 60000, logCmd: true });
     this.lastRepoCache = null;
     return { ok: true, output: res.stdout || res.stderr || "Push 完成" };
   }
 
-  async checkout({ repoTarget = "firmware", branch, create = false, startPoint = null } = {}) {
+  async checkout({ repoTarget = "firmware", branch, create = false, startPoint = null, syncRemote = true } = {}) {
     this._requireAuth();
     const target = this._normalizeTarget(repoTarget);
-    const br = String(branch || "").trim();
+    let br = String(branch || "").trim();
     if (!br) throw new Error("分支名不能为空");
+    if (br.startsWith("origin/")) br = br.slice(7);
     this._assertDecoupledBranch(target, br);
     await this._runGit(["check-ref-format", "--branch", br], { repoTarget: target });
-    const args = ["checkout", ...(create ? ["-b", br] : [br]), ...(create && startPoint ? [String(startPoint)] : [])];
+
+    if (!create) {
+      const res = await this._runGit(["checkout", br], { repoTarget: target, logCmd: true });
+      return { ok: true, output: res.stdout || res.stderr || `已切换到 ${br}` };
+    }
+
+    // Creating a new branch: verify not duplicate locally or on origin, then create + push to origin synchronously
+    try {
+      await this._runGit(["show-ref", "--verify", "--quiet", `refs/heads/${br}`], { repoTarget: target });
+      throw new Error(`本地已存在分支 '${br}'，请直接切换或更换新分支名`);
+    } catch (e) {
+      if (/本地已存在分支/.test(e.message)) throw e;
+    }
+
+    const remListOut = (await this._runGit(["remote"], { repoTarget: target })).stdout.trim();
+    const hasOrigin = remListOut.split(/\r?\n/).map((s) => s.trim()).includes("origin");
+    if (syncRemote && hasOrigin) {
+      const lsOut = await this._runGit(["ls-remote", "--heads", "origin", `refs/heads/${br}`], { repoTarget: target, useCredHelper: true, timeout: 20000 });
+      if (lsOut.stdout.trim()) {
+        throw new Error(`GitHub 远端 origin 已存在同名分支 '${br}'，请直接 Fetch 后切换该分支或更换名称`);
+      }
+    }
+
+    const args = ["checkout", "-b", br, ...(startPoint ? [String(startPoint)] : [])];
     const res = await this._runGit(args, { repoTarget: target, logCmd: true });
-    return { ok: true, output: res.stdout || res.stderr || `已切换到 ${br}` };
+
+    let remoteSynced = false;
+    let remoteError = null;
+    if (syncRemote && hasOrigin) {
+      try {
+        await this._runGit(["push", "-u", "origin", br], { repoTarget: target, useCredHelper: true, timeout: 60000, logCmd: true });
+        remoteSynced = true;
+        this.lastRepoCache = null;
+      } catch (e) {
+        remoteError = e.message;
+      }
+    }
+
+    return {
+      ok: true,
+      branch: br,
+      remoteSynced,
+      remoteError,
+      output: remoteSynced
+        ? `新分支 '${br}' 已在本地及远端 origin/${br} 同步创建并切换`
+        : (res.stdout || res.stderr || `本地分支 '${br}' 已创建`),
+    };
+  }
+
+  async deleteBranch({ repoTarget = "firmware", branch, deleteRemote = true } = {}) {
+    this._requireAuth();
+    const target = this._normalizeTarget(repoTarget);
+    let br = String(branch || "").trim();
+    if (br.startsWith("origin/")) br = br.slice(7);
+    if (!br) throw new Error("请指定要删除的分支名称");
+    this._assertDecoupledBranch(target, br);
+    await this._runGit(["check-ref-format", "--branch", br], { repoTarget: target });
+
+    const curBranch = (await this._runGit(["rev-parse", "--abbrev-ref", "HEAD"], { repoTarget: target })).stdout.trim();
+    if (br === curBranch) {
+      throw new Error(`禁止删除当前正检出的分支 '${br}'，请先切换到其他分支后再删除`);
+    }
+    const defaultBr = this.lastRepoCache?.defaultBranch || null;
+    if (CORE_PROTECTED_BRANCHES.has(br) || (defaultBr && br === defaultBr)) {
+      throw new Error(`受保护的核心分支 '${br}' 不允许删除`);
+    }
+
+    const remListOut = (await this._runGit(["remote"], { repoTarget: target })).stdout.trim();
+    const hasOrigin = remListOut.split(/\r?\n/).map((s) => s.trim()).includes("origin");
+    let remoteHasBranch = false;
+    if (hasOrigin) {
+      const lsOut = await this._runGit(["ls-remote", "--heads", "origin", `refs/heads/${br}`], { repoTarget: target, useCredHelper: true, timeout: 20000 });
+      remoteHasBranch = Boolean(lsOut.stdout.trim());
+      if (remoteHasBranch) {
+        await this._runGit(["fetch", "origin", `+refs/heads/${br}:refs/remotes/origin/${br}`, "--no-tags"], { repoTarget: target, useCredHelper: true, timeout: 30000 });
+      }
+    }
+
+    const { stdout: allRefsOut } = await this._runGit(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"], { repoTarget: target });
+    const allRefs = allRefsOut.split(/\r?\n/).map((s) => s.trim()).filter((r) => r && !r.endsWith("/HEAD"));
+    const localRef = `refs/heads/${br}`;
+    const remoteRef = `refs/remotes/origin/${br}`;
+    const hasLocal = allRefs.includes(localRef);
+    const hasTrackingRemote = allRefs.includes(remoteRef);
+    if (!hasLocal && !remoteHasBranch) {
+      throw new Error(`分支 '${br}' 在本地和远端 origin 均不存在`);
+    }
+
+    const survivingRefs = allRefs.filter((r) => r !== localRef && r !== remoteRef);
+    if (survivingRefs.length === 0) {
+      throw new Error(`禁止删除非空/唯一分支 '${br}'：仓库中不存在其他可保留分支`);
+    }
+
+    if (hasLocal) {
+      const localUnique = Number((await this._runGit(["rev-list", "--count", localRef, "--not", ...survivingRefs], { repoTarget: target })).stdout.trim());
+      if (localUnique > 0) {
+        throw new Error(`禁止删除非空分支 '${br}'：本地存在 ${localUnique} 个未合并的独有提交`);
+      }
+      const localTip = (await this._runGit(["rev-parse", localRef], { repoTarget: target })).stdout.trim();
+      const containingOut = (await this._runGit(["for-each-ref", "--contains", localTip, "--format=%(refname)", "refs/heads", "refs/remotes"], { repoTarget: target })).stdout;
+      const containingOther = containingOut.split(/\r?\n/).map((s) => s.trim()).some((r) => survivingRefs.includes(r));
+      if (!containingOther) {
+        throw new Error(`禁止删除非空分支 '${br}'：其指向提交未完整包含在任何其他分支中`);
+      }
+    }
+
+    if (hasTrackingRemote) {
+      const remoteUnique = Number((await this._runGit(["rev-list", "--count", remoteRef, "--not", ...survivingRefs], { repoTarget: target })).stdout.trim());
+      if (remoteUnique > 0) {
+        throw new Error(`禁止删除非空分支 '${br}'：远端 origin/${br} 存在 ${remoteUnique} 个未合并的独有提交`);
+      }
+      const remoteTip = (await this._runGit(["rev-parse", remoteRef], { repoTarget: target })).stdout.trim();
+      const containingOut = (await this._runGit(["for-each-ref", "--contains", remoteTip, "--format=%(refname)", "refs/heads", "refs/remotes"], { repoTarget: target })).stdout;
+      const containingOther = containingOut.split(/\r?\n/).map((s) => s.trim()).some((r) => survivingRefs.includes(r));
+      if (!containingOther) {
+        throw new Error(`禁止删除非空分支 '${br}'：远端提交未完整包含在任何其他分支中`);
+      }
+    }
+
+    let deletedRemote = false;
+    if (remoteHasBranch && deleteRemote) {
+      await this._runGit(["push", "origin", "--delete", br], { repoTarget: target, useCredHelper: true, timeout: 45000, logCmd: true });
+      await this._runGit(["branch", "-dr", `origin/${br}`], { repoTarget: target }).catch(() => {});
+      deletedRemote = true;
+    }
+
+    if (hasLocal) {
+      try {
+        await this._runGit(["branch", "-d", br], { repoTarget: target, logCmd: true });
+      } catch (e) {
+        if (/not fully merged/i.test(e.message)) {
+          await this._runGit(["branch", "-D", br], { repoTarget: target, logCmd: true });
+        } else {
+          throw e;
+        }
+      }
+    }
+    this.lastRepoCache = null;
+
+    return {
+      ok: true,
+      branch: br,
+      deletedLocal: hasLocal,
+      deletedRemote,
+      output: deletedRemote ? `已删除空分支 '${br}'（本地 + 远端 origin）` : `已删除本地空分支 '${br}'`,
+    };
   }
 
   async stash({ repoTarget = "firmware", action = "push", message = "", index = 0 } = {}) {

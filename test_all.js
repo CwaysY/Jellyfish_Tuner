@@ -3,6 +3,7 @@
 
 const assert = require("assert");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { execFileSync, spawnSync } = require("child_process");
 
@@ -193,7 +194,9 @@ async function main() {
     html.includes("scopeChannelGroups") &&
     html.includes("chkScopeNormalize") &&
     html.includes("btnTargetHost") &&
-    html.includes("btnHostPullUpdate"),
+    html.includes("btnHostPullUpdate") &&
+    html.includes("btnGitDeleteBranch") &&
+    html.includes("chkGitCreateSyncRemote"),
     "Frontend HTML missing new sections"
   );
   await ctx.dispose();
@@ -268,6 +271,73 @@ async function main() {
     if (!preTestBackups.has(b.id)) {
       fs.rmSync(path.join(ROOT, "backups", b.id), { recursive: true, force: true });
     }
+  }
+
+  console.log("=== 6. Synced Branch Create + Strict Empty-Branch Delete + Proxy Error Check ===");
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "jft_git_test_"));
+  try {
+    const bareDir = path.join(tmpBase, "origin.git");
+    const workDir = path.join(tmpBase, "work");
+    execFileSync("git", ["init", "--bare", bareDir]);
+    execFileSync("git", ["clone", bareDir, workDir]);
+    execFileSync("git", ["-C", workDir, "config", "user.name", "TestUser"]);
+    execFileSync("git", ["-C", workDir, "config", "user.email", "test@example.com"]);
+    execFileSync("git", ["-C", workDir, "checkout", "-b", "chassis"]);
+    fs.writeFileSync(path.join(workDir, "init.txt"), "hello\n", "utf8");
+    execFileSync("git", ["-C", workDir, "add", "init.txt"]);
+    execFileSync("git", ["-C", workDir, "commit", "-m", "init"]);
+    execFileSync("git", ["-C", workDir, "push", "-u", "origin", "chassis"]);
+
+    const testMgr = new gm.GitHubGitManager(() => workDir, () => workDir);
+    testMgr.session = { loggedIn: true, user: { login: "tester" }, token: "dummy", authMethod: "test", remember: false, lastVerifiedAt: Date.now() };
+    assert.strictEqual(
+      testMgr._isLocalProxyConnectError("fatal: unable to access 'https://github.com/CwaysY/Jellyfish.git/': Failed to connect to github.com port 443 via 127.0.0.1 after 2058 ms: Could not connect to server"),
+      true
+    );
+
+    // 6a. Create empty branch -> synced both locally and on bare remote
+    const crRes = await testMgr.checkout({ repoTarget: "firmware", branch: "feat_empty", create: true, syncRemote: true });
+    assert.strictEqual(crRes.remoteSynced, true, "New branch must sync to origin remote automatically");
+    const lsEmptyCreated = execFileSync("git", ["-C", bareDir, "branch", "--list", "feat_empty"], { encoding: "utf8" }).trim();
+    assert(lsEmptyCreated.includes("feat_empty"), "Remote bare origin must contain feat_empty");
+
+    // Switch back to chassis & verify overview marks feat_empty as deletable empty branch
+    await testMgr.checkout({ repoTarget: "firmware", branch: "chassis", create: false });
+    const ov1 = await testMgr.getOverview({ repoTarget: "firmware", forceGithubRefresh: false });
+    const bEmpty = ov1.localBranches.find((b) => b.name === "feat_empty");
+    const bChassis = ov1.localBranches.find((b) => b.name === "chassis");
+    assert(bEmpty && bEmpty.empty === true && bEmpty.uniqueCommits === 0, `feat_empty should be marked empty: ${JSON.stringify(bEmpty)}`);
+    assert(bChassis && bChassis.empty === false && bChassis.protected === true, "chassis must be protected/non-deletable");
+
+    // 6b. Delete empty branch -> removed locally AND remotely
+    const delEmptyRes = await testMgr.deleteBranch({ repoTarget: "firmware", branch: "feat_empty", deleteRemote: true });
+    assert(delEmptyRes.deletedLocal && delEmptyRes.deletedRemote, "Deleting empty branch should remove both local and remote");
+    const lsAfterDel = execFileSync("git", ["-C", bareDir, "branch", "--list", "feat_empty"], { encoding: "utf8" }).trim();
+    assert.strictEqual(lsAfterDel, "", "Remote origin feat_empty should be deleted");
+
+    // 6c. Non-empty branch MUST NOT be deleted
+    await testMgr.checkout({ repoTarget: "firmware", branch: "feat_work", create: true, syncRemote: true });
+    fs.writeFileSync(path.join(workDir, "work.txt"), "new work\n", "utf8");
+    await testMgr.commit({ repoTarget: "firmware", message: "add work.txt", stageAll: true });
+    await testMgr.push({ repoTarget: "firmware", remote: "origin", branch: "feat_work" });
+    await testMgr.checkout({ repoTarget: "firmware", branch: "chassis", create: false });
+
+    const ov2 = await testMgr.getOverview({ repoTarget: "firmware", forceGithubRefresh: false });
+    const bWork = ov2.localBranches.find((b) => b.name === "feat_work");
+    assert(bWork && bWork.empty === false && bWork.uniqueCommits === 1, `feat_work must be marked non-empty with 1 commit: ${JSON.stringify(bWork)}`);
+
+    let nonEmptyRejected = false;
+    try {
+      await testMgr.deleteBranch({ repoTarget: "firmware", branch: "feat_work", deleteRemote: true });
+    } catch (err) {
+      nonEmptyRejected = /非空分支/.test(err.message);
+    }
+    assert(nonEmptyRejected, "Expected deleteBranch to reject non-empty branch feat_work");
+    const stillOnRemote = execFileSync("git", ["-C", bareDir, "branch", "--list", "feat_work"], { encoding: "utf8" }).trim();
+    assert(stillOnRemote.includes("feat_work"), "Remote feat_work must survive failed delete attempt");
+    console.log("  OK synced branch create, empty delete, and strict non-empty branch protection");
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
   }
 
   console.log("\nALL OFFLINE VERIFICATION CHECKS PASSED!");

@@ -1850,14 +1850,23 @@ function renderGitOverview(ov) {
     $("btnGitOpenRepo").dataset.url = originRem?.github ? `https://github.com/${originRem.github.fullName}` : "https://github.com";
   }
 
-  // Branches select
+  // Branches select + emptiness labels
+  const fmtBranchTag = (b, isCur) => {
+    if (isCur) return "[当前]";
+    if (b.protected) return "[受保护]";
+    if (b.empty) return "[空分支·可删]";
+    if (typeof b.uniqueCommits === "number" && b.uniqueCommits > 0) return `[含${b.uniqueCommits}提交·禁删]`;
+    return "[禁删]";
+  };
   const localOpts = (ov.localBranches || []).map((b) =>
-    `<option value="${escHtml(b.name)}" ${b.current ? "selected" : ""}>⎇ ${escHtml(b.name)} (${b.sha})</option>`
+    `<option value="${escHtml(b.name)}" ${b.current ? "selected" : ""}>⎇ ${escHtml(b.name)} (${b.sha}) ${fmtBranchTag(b, b.current)}</option>`
   );
-  const remoteOpts = (ov.remoteBranches || []).map((b) =>
-    `<option value="${escHtml(b.name)}">☁ ${escHtml(b.name)} (${b.sha})</option>`
-  );
+  const remoteOpts = (ov.remoteBranches || []).map((b) => {
+    const shortName = b.name.replace(/^[^/]+\//, "");
+    return `<option value="${escHtml(b.name)}">☁ ${escHtml(b.name)} (${b.sha}) ${fmtBranchTag(b, shortName === ov.branch)}</option>`;
+  });
   $("selGitBranch").innerHTML = `<optgroup label="本地分支">${localOpts.join("")}</optgroup><optgroup label="远端分支">${remoteOpts.join("")}</optgroup>`;
+  updateDeleteBranchBtnState();
 
   // Sync badge
   const syncEl = $("gitSyncBadge");
@@ -2106,6 +2115,42 @@ $("btnGitPush").onclick = () => withBusy($("btnGitPush"), "⏳ Pushing...", "Git
   await refreshHostUpdateBadge(true);
   showToast("Push 成功", r.output || `${branch} 已推送至 origin`, "ok", 3500);
 });
+function findSelectedBranchInfo(val) {
+  const ov = gitState.overview;
+  if (!ov || !val) return null;
+  if (val.startsWith("origin/")) {
+    return (ov.remoteBranches || []).find((b) => b.name === val) || null;
+  }
+  return (ov.localBranches || []).find((b) => b.name === val) || null;
+}
+
+function updateDeleteBranchBtnState() {
+  const btn = $("btnGitDeleteBranch");
+  const sel = $("selGitBranch");
+  if (!btn || !sel) return;
+  const val = sel.value;
+  const info = findSelectedBranchInfo(val);
+  const ov = gitState.overview;
+  const shortName = val?.startsWith("origin/") ? val.slice(7) : val;
+  if (info?.empty) {
+    btn.className = "btn btn-sm btn-red";
+    btn.title = `删除空分支 '${shortName}'（本地 + 远端 origin，已校验 0 独有提交）`;
+  } else {
+    btn.className = "btn btn-sm btn-ghost";
+    if (!val || shortName === ov?.branch) {
+      btn.title = `当前所在分支 '${shortName || "--"}' 不可删除，请先切换到其他分支`;
+    } else if (info?.protected) {
+      btn.title = `核心受保护分支 '${shortName}' 不允许删除`;
+    } else if (info && info.uniqueCommits > 0) {
+      btn.title = `非空分支 '${shortName}' 含 ${info.uniqueCommits} 个独有提交，禁止删除`;
+    } else {
+      btn.title = "仅允许删除 0 个独有未合并提交的空分支";
+    }
+  }
+}
+
+$("selGitBranch").onchange = updateDeleteBranchBtnState;
+
 $("btnGitCheckout").onclick = () => withBusy($("btnGitCheckout"), "⏳ 切换中...", "切换 Git 分支", async () => {
   let br = $("selGitBranch").value;
   if (br.startsWith("origin/")) br = br.slice(7);
@@ -2113,13 +2158,51 @@ $("btnGitCheckout").onclick = () => withBusy($("btnGitCheckout"), "⏳ 切换中
   await refreshGitWorkbench(true);
   showToast("已切换分支", br, "ok");
 });
-$("btnGitCreateBranch").onclick = () => withBusy($("btnGitCreateBranch"), "⏳ 创建中...", "创建并切换新分支", async () => {
+
+$("btnGitDeleteBranch").onclick = () => {
+  const val = $("selGitBranch").value;
+  if (!val) return showToast("请先选择分支", "在左侧下拉列表选择要删除的空分支", "warn");
+  const shortName = val.startsWith("origin/") ? val.slice(7) : val;
+  const info = findSelectedBranchInfo(val);
+  const ov = gitState.overview;
+  if (shortName === ov?.branch) {
+    return showToast("无法删除当前分支", `当前正处于 '${shortName}'，请先切换到其他分支后再删除`, "err", 4000);
+  }
+  if (info?.protected) {
+    return showToast("禁止删除受保护分支", `'${shortName}' 为核心受保护分支，不允许删除`, "err", 4000);
+  }
+  if (!info?.empty) {
+    const cntMsg = info && info.uniqueCommits > 0 ? `存在 ${info.uniqueCommits} 个未合并的独有提交` : "并非可确认的空分支";
+    return showToast("禁止删除非空分支", `'${shortName}' ${cntMsg}，仅允许删除空分支`, "err", 4500);
+  }
+  if (!window.confirm(`确认删除空分支 '${shortName}' 吗？\n\n已校验该分支包含 0 个未合并的独有提交。\n确认后将同时删除本地分支与 GitHub 远端分支 origin/${shortName}。`)) {
+    return;
+  }
+  withBusy($("btnGitDeleteBranch"), "⏳ 删除中...", `删除空分支 ${shortName}`, async () => {
+    const r = await rpc("git.deleteBranch", { repoTarget: gitState.repoTarget, branch: val, deleteRemote: true });
+    await refreshGitWorkbench(true);
+    showToast("空分支已删除", r.output || shortName, "ok", 3500);
+  });
+};
+
+$("btnGitCreateBranch").onclick = () => {
   const br = $("inpGitNewBranch").value.trim();
-  await rpc("git.checkout", { repoTarget: gitState.repoTarget, branch: br, create: true });
-  $("inpGitNewBranch").value = "";
-  await refreshGitWorkbench(false);
-  showToast("新分支已创建并切换", br, "ok");
-});
+  if (!br) {
+    $("inpGitNewBranch").focus();
+    return showToast("请输入新分支名", "请先在文本框填写分支名（如 feat/test），然后再点击【+ 新建分支】", "warn", 3200);
+  }
+  const syncRemote = Boolean($("chkGitCreateSyncRemote")?.checked ?? true);
+  withBusy($("btnGitCreateBranch"), syncRemote ? "⏳ 创建并同步远端..." : "⏳ 创建中...", "创建并切换新分支", async () => {
+    const r = await rpc("git.checkout", { repoTarget: gitState.repoTarget, branch: br, create: true, syncRemote });
+    $("inpGitNewBranch").value = "";
+    await refreshGitWorkbench(true);
+    if (syncRemote && r.remoteError) {
+      showToast("本地分支已创建，但同步远端失败", `${br} 已在本地检出，推送 origin 失败：${r.remoteError}`, "warn", 5500);
+    } else {
+      showToast(r.remoteSynced ? "新分支已同步创建" : "本地分支已创建", r.output || br, "ok", 3500);
+    }
+  });
+};
 $("btnGitStash").onclick = () => withBusy($("btnGitStash"), "⏳", "Git Stash 暂存工作区", async () => {
   await rpc("git.stash", { repoTarget: gitState.repoTarget, action: "push" });
   await refreshGitWorkbench(false);
