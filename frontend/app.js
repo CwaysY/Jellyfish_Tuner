@@ -1,0 +1,2240 @@
+// Jellyfish Tuner Frontend Controller
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  status: null,
+  telem: null,
+  board: "GIMBAL",
+  car: "SENTRY",
+  pitchLimitResult: null,
+  prevPitchLimitResult: null,
+  pitchLimitMarginDeg: 0.5,
+  zeroMarginWriteWarned: false,
+  pitchGravityResult: null,
+  tauArmResult: null,
+  legZeroResult: null,
+  swLegTable: null,
+  scopePaused: false,
+  scopeNormalize: false,
+  scopePickerOpen: true,
+  scopeSelected: {}, // boardKey -> Set/Array of channel ids
+  scopeFilter: "",
+  scopeHistory: [], // { ts, ch: { ...all evaluated channel ids... } }
+  stagedMacros: {}, // macroName -> value ready for C code patch
+  lastDisconnectReason: null,
+};
+
+const SCOPE_COLORS = [
+  "#ff1e38", "#d6a04b", "#38bdf8", "#4ade80", "#c084fc",
+  "#fb923c", "#2dd4bf", "#f472b6", "#facc15", "#60a5fa",
+];
+
+const R2D = 57.2957795;
+const LEG4 = ["LF", "LB", "RB", "RF"];
+
+function buildBoardScopeCatalog(board) {
+  const gimbal = [
+    { id: "gimbal_imu_pitch", cat: "Pitch 常用", label: "IMU Pitch (°)", def: true, fn: (r) => r["gimbal_dbg_imu_pitch_deg"] ?? r["dmImu.pitch"] },
+    { id: "gimbal_ref_pitch", cat: "Pitch 常用", label: "Ref Pitch (°)", def: true, fn: (r) => r["gimbal_cmd_send.pitch"] },
+    { id: "gimbal_pitch_tau", cat: "Pitch 常用", label: "Pitch 扭矩 (Nm)", def: true, fn: (r) => r["pitchMotor.torque"] ?? r["gimbal_dbg_pitch_torque"] },
+    { id: "gimbal_grav_ff", cat: "Pitch 常用", label: "重力前馈 (Nm)", def: true, fn: (r) => r["gimbal_pitch_gravity_ff"] },
+    { id: "gimbal_pitch_err", cat: "Pitch 常用", label: "Pitch 误差 (°)", def: true, fn: (r) => r["gimbal_dbg_pitch_err_deg"] },
+
+    { id: "pitch_total_deg", cat: "Pitch 细节", label: "Pitch 电机总角 (°)", fn: (r) => r["pitchMotor.total_deg"] },
+    { id: "pitch_vel", cat: "Pitch 细节", label: "Pitch 电机速 (r/s)", fn: (r) => r["pitchMotor.vel"] },
+    { id: "pitch_imu_spd", cat: "Pitch 细节", label: "Pitch IMU 速 (r/s)", fn: (r) => r["s_pitch_speed_fb"] },
+    { id: "pitch_fb_deg", cat: "Pitch 细节", label: "Pitch 反馈角 (°)", fn: (r) => r["s_pitch_angle_fb"] },
+    { id: "pitch_temp", cat: "Pitch 细节", label: "Pitch 转子温 (°C)", fn: (r) => r["pitchMotor.t_rotor"] },
+    { id: "pitch_test_ff", cat: "Pitch 细节", label: "扫角测试前馈 (Nm)", fn: (r) => r["gimbal_pitch_gravity_test_tau"] },
+
+    { id: "yaw_cmd", cat: "Yaw / DM-IMU", label: "Yaw 目标 (°)", fn: (r) => r["gimbal_cmd_send.yaw"] },
+    { id: "yaw_fb", cat: "Yaw / DM-IMU", label: "Yaw IMU 反馈 (°)", fn: (r) => r["s_yaw_angle_fb"] ?? r["dmImu.yaw_total"] },
+    { id: "yaw_total_deg", cat: "Yaw / DM-IMU", label: "Yaw 电机总角 (°)", fn: (r) => r["yawMotor.total_deg"] },
+    { id: "yaw_vel", cat: "Yaw / DM-IMU", label: "Yaw 电机速 (r/s)", fn: (r) => r["yawMotor.vel"] },
+    { id: "yaw_imu_spd", cat: "Yaw / DM-IMU", label: "Yaw IMU 速 (r/s)", fn: (r) => r["s_yaw_speed_fb"] },
+    { id: "yaw_tau", cat: "Yaw / DM-IMU", label: "Yaw 扭矩 (Nm)", fn: (r) => r["yawMotor.torque"] },
+    { id: "yaw_fric_ff", cat: "Yaw / DM-IMU", label: "Yaw 摩擦前馈 (Nm)", fn: (r) => r["gimbal_yaw_fric_ff"] },
+    { id: "yaw_temp", cat: "Yaw / DM-IMU", label: "Yaw 转子温 (°C)", fn: (r) => r["yawMotor.t_rotor"] },
+    { id: "dm_imu_roll", cat: "Yaw / DM-IMU", label: "DM-IMU Roll (°)", fn: (r) => r["dmImu.roll"] },
+
+    { id: "fric_l_spd", cat: "发射机构", label: "左摩擦轮速 (rpm)", fn: (r) => r["frictionL.speed"] },
+    { id: "fric_r_spd", cat: "发射机构", label: "右摩擦轮速 (rpm)", fn: (r) => r["frictionR.speed"] },
+    { id: "loader_spd", cat: "发射机构", label: "拨弹盘速 (rpm)", fn: (r) => r["loader.speed"] },
+    { id: "loader_cur", cat: "发射机构", label: "拨弹盘电流", fn: (r) => r["loader.real_current"] },
+  ];
+
+  const chassis = [
+    { id: "ch_z", cat: "底盘常用", label: "高度 s_z (cm)", def: true, fn: (r) => Number.isFinite(r["s_out.z"] ?? r["s_z"]) ? (r["s_out.z"] ?? r["s_z"]) * 100 : undefined },
+    { id: "ch_pitch", cat: "底盘常用", label: "机身 Pitch (°)", def: true, fn: (r) => r["chassisImu.pitch"] ?? (Number.isFinite(r["s_in.theta"]) ? r["s_in.theta"] * R2D : undefined) },
+    { id: "ch_tau0", cat: "底盘常用", label: "LF 力矩 tau[0]", def: true, fn: (r) => r["s_in.tau[0]"] },
+    { id: "ch_tau2", cat: "底盘常用", label: "RB 力矩 tau[2]", def: true, fn: (r) => r["s_in.tau[2]"] },
+    { id: "ch_n0", cat: "底盘常用", label: "LF 支持力 n_hat[0]", def: true, fn: (r) => r["s_out.n_hat[0]"] },
+
+    { id: "ch_zt", cat: "高度与姿态", label: "目标高 z_t (cm)", fn: (r) => Number.isFinite(r["s_z_t"]) ? r["s_z_t"] * 100 : undefined },
+    { id: "ch_zman", cat: "高度与姿态", label: "限幅高 z_managed (cm)", fn: (r) => Number.isFinite(r["s_out.dbg.z_managed"]) ? r["s_out.dbg.z_managed"] * 100 : undefined },
+    { id: "ch_roll", cat: "高度与姿态", label: "机身 Roll (°)", fn: (r) => r["chassisImu.roll"] ?? (Number.isFinite(r["s_in.phi"]) ? r["s_in.phi"] * R2D : undefined) },
+    { id: "ch_slope_p", cat: "高度与姿态", label: "地形坡度 Pitch (°)", fn: (r) => Number.isFinite(r["s_slope_p_lpf"]) ? r["s_slope_p_lpf"] * R2D : undefined },
+    { id: "ch_slope_r", cat: "高度与姿态", label: "地形坡度 Roll (°)", fn: (r) => Number.isFinite(r["s_slope_r_lpf"]) ? r["s_slope_r_lpf"] * R2D : undefined },
+    { id: "ch_nsum", cat: "高度与姿态", label: "总支持力 nsum (N)", fn: (r) => r["s_out.dbg.nsum"] },
+    { id: "ch_ax", cat: "高度与姿态", label: "前向加速度 ax", fn: (r) => r["s_in.ax"] },
+    { id: "ch_ay", cat: "高度与姿态", label: "侧向加速度 ay", fn: (r) => r["s_in.ay"] },
+    { id: "ch_wx", cat: "高度与姿态", label: "横滚角速 wx", fn: (r) => r["s_in.wx"] },
+    { id: "ch_wy", cat: "高度与姿态", label: "俯仰角速 wy", fn: (r) => r["s_in.wy"] },
+    { id: "ch_gimbal_yaw", cat: "高度与姿态", label: "云台偏角 (°)", fn: (r) => r["chassis_cmd_recv.gimbal_yaw"] },
+
+    ...LEG4.map((n, i) => ({ id: `ch_q${i}`, cat: "髋角 q / q*", label: `${n} 髋角 q[${i}] (°)`, fn: (r) => Number.isFinite(r[`s_in.q[${i}]`]) ? r[`s_in.q[${i}]`] * R2D : undefined })),
+    ...LEG4.map((n, i) => ({ id: `ch_qs${i}`, cat: "髋角 q / q*", label: `${n} 目标 q*[${i}] (°)`, fn: (r) => Number.isFinite(r[`s_out.q_star[${i}]`]) ? r[`s_out.q_star[${i}]`] * R2D : undefined })),
+    ...LEG4.map((n, i) => ({ id: `ch_ql${i}`, cat: "髋角 q / q*", label: `${n} 载荷 q_load[${i}] (°)`, fn: (r) => Number.isFinite(r[`s_out.q_load[${i}]`]) ? r[`s_out.q_load[${i}]`] * R2D : undefined })),
+    ...LEG4.map((n, i) => ({ id: `ch_qd${i}`, cat: "髋角 q / q*", label: `${n} 髋速 qd[${i}]`, fn: (r) => r[`s_in.qd[${i}]`] })),
+
+    { id: "ch_tau1", cat: "力矩 & 姿态力", label: "LB 力矩 tau[1]", fn: (r) => r["s_in.tau[1]"] },
+    { id: "ch_tau3", cat: "力矩 & 姿态力", label: "RF 力矩 tau[3]", fn: (r) => r["s_in.tau[3]"] },
+    ...LEG4.map((n, i) => ({ id: `ch_tcmd${i}`, cat: "力矩 & 姿态力", label: `${n} 指令 tau_cmd`, fn: (r) => r[`s_out.tau_cmd[${i}]`] })),
+    ...LEG4.map((n, i) => ({ id: `ch_timp${i}`, cat: "力矩 & 姿态力", label: `${n} 阻抗 tau_imp`, fn: (r) => r[`s_out.tau_imp[${i}]`] })),
+    ...LEG4.map((n, i) => ({ id: `ch_tff${i}`, cat: "力矩 & 姿态力", label: `${n} 前馈 tau_ff`, fn: (r) => r[`s_out.tau_ff[${i}]`] })),
+    ...LEG4.map((n, i) => ({ id: `ch_fatt${i}`, cat: "力矩 & 姿态力", label: `${n} 姿态力 f_att`, fn: (r) => r[`s_out.dbg.f_att[${i}]`] })),
+    ...LEG4.slice(1).map((n, k) => ({ id: `ch_n${k + 1}`, cat: "力矩 & 姿态力", label: `${n} 支持力 n_hat[${k + 1}]`, fn: (r) => r[`s_out.n_hat[${k + 1}]`] })),
+
+    ...LEG4.map((n, i) => ({ id: `w${i}_spd`, cat: "四轮转速 / 电流", label: `W${i + 1}[${n}] 转速 rpm`, fn: (r) => r[`driven${i}.speed`] })),
+    ...LEG4.map((n, i) => ({ id: `w${i}_ref`, cat: "四轮转速 / 电流", label: `W${i + 1}[${n}] 目标 ref`, fn: (r) => r[`driven${i}.pid_ref`] })),
+    ...LEG4.map((n, i) => ({ id: `w${i}_cur`, cat: "四轮转速 / 电流", label: `W${i + 1}[${n}] 电流 cur`, fn: (r) => r[`driven${i}.real_current`] })),
+    ...LEG4.map((n, i) => ({ id: `w${i}_set`, cat: "四轮转速 / 电流", label: `W${i + 1}[${n}] 给定 set`, fn: (r) => r[`driven${i}.set`] })),
+  ];
+
+  if (board === "CHASSIS") return chassis;
+  if (board === "ONE") return [...gimbal, ...chassis];
+  return gimbal;
+}
+
+function getActiveScopeBoard() {
+  return state.mcuIdentity?.boardName || state.board || "GIMBAL";
+}
+
+function getSelectedScopeIds(board = getActiveScopeBoard()) {
+  const cat = buildBoardScopeCatalog(board);
+  if (!state.scopeSelected[board]) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(`jft_scope_${board}`) || "null");
+      if (Array.isArray(saved) && saved.length) {
+        const validSet = new Set(cat.map((c) => c.id));
+        const filtered = saved.filter((id) => validSet.has(id));
+        if (filtered.length) {
+          state.scopeSelected[board] = filtered;
+          return filtered;
+        }
+      }
+    } catch {}
+    state.scopeSelected[board] = cat.filter((c) => c.def).map((c) => c.id);
+  }
+  return state.scopeSelected[board];
+}
+
+function saveSelectedScopeIds(board, ids) {
+  state.scopeSelected[board] = ids;
+  try { localStorage.setItem(`jft_scope_${board}`, JSON.stringify(ids)); } catch {}
+}
+
+async function rpc(method, params = {}) {
+  const res = await fetch("/api/rpc", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ method, params }),
+  });
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error || "RPC 失败");
+  return data.result;
+}
+
+function appendLog(text, level = "info") {
+  const stamp = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+  const prefix = level === "error" ? "[ERR]" : level === "warn" ? "[WRN]" : "[INF]";
+  const line = `${stamp} ${prefix} ${text}\n`;
+  for (const el of [$("logConsole"), $("miniLogConsole")]) {
+    if (!el) continue;
+    el.textContent += line;
+    if (el.textContent.length > 48000) el.textContent = el.textContent.slice(-36000);
+    el.scrollTop = el.scrollHeight;
+  }
+  const last = $("lastLogLine");
+  if (last) {
+    last.textContent = `${stamp} ${prefix} ${text}`;
+    last.style.color = level === "error" ? "#fda4af" : level === "warn" ? "#fcd34d" : "#94a3b8";
+  }
+}
+
+function showToast(title, detail = "", type = "info", durationMs = 3800) {
+  const stack = $("toastStack");
+  if (!stack) return;
+  const el = document.createElement("div");
+  el.className = `toast-item ${type}`;
+  el.innerHTML = `<div class="toast-title">${title}</div>${detail ? `<div class="toast-detail">${detail}</div>` : ""}`;
+  el.onclick = () => el.remove();
+  stack.appendChild(el);
+  while (stack.children.length > 5) stack.firstChild.remove();
+  setTimeout(() => { if (el.parentNode) el.remove(); }, durationMs);
+}
+
+function setActivity(text, busy = false) {
+  const pill = $("actState");
+  if (!pill) return;
+  pill.textContent = text;
+  pill.classList.toggle("busy", Boolean(busy));
+}
+
+function syncManagedButtons() {
+  const connected = Boolean(state.status?.connected);
+  const limRun = Boolean(state.status?.pitchLimitState?.running);
+  if ($("btnConnect")) $("btnConnect").disabled = connected;
+  if ($("btnDisconnect")) $("btnDisconnect").disabled = !connected;
+  if ($("btnStartPitchLim")) $("btnStartPitchLim").disabled = limRun;
+  if ($("btnStopPitchLim")) $("btnStopPitchLim").disabled = !limRun;
+  if ($("btnSavePitchLim")) $("btnSavePitchLim").disabled = !state.pitchLimitResult;
+  if ($("btnSaveLegZero")) $("btnSaveLegZero").disabled = !state.legZeroResult;
+  if ($("btnSaveLegTable")) $("btnSaveLegTable").disabled = !state.swLegTable;
+  if ($("btnApplyPitchGravityRam")) $("btnApplyPitchGravityRam").disabled = !state.pitchGravityResult;
+  if ($("btnSavePitchGravityCode")) $("btnSavePitchGravityCode").disabled = !state.pitchGravityResult;
+  if ($("btnSaveTauArmCode")) $("btnSaveTauArmCode").disabled = !state.tauArmResult;
+  if ($("btnOpenCom")) $("btnOpenCom").disabled = Boolean(state.status?.serialOpen);
+  if ($("btnCloseCom")) $("btnCloseCom").disabled = !state.status?.serialOpen;
+}
+
+async function withBusy(btn, busyLabel, actionTitle, fn) {
+  const origHtml = btn ? btn.innerHTML : null;
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add("is-busy");
+    if (busyLabel) btn.textContent = busyLabel;
+  }
+  setActivity(actionTitle, true);
+  appendLog(`[操作] ${actionTitle}`);
+  showToast(actionTitle, "正在执行，请稍候...", "info", 2200);
+  try {
+    return await fn();
+  } catch (e) {
+    toastError(e);
+  } finally {
+    if (btn) {
+      btn.classList.remove("is-busy");
+      if (origHtml !== null) btn.innerHTML = origHtml;
+      btn.disabled = false;
+    }
+    syncManagedButtons();
+    setActivity("就绪", false);
+  }
+}
+
+function toastError(err) {
+  const msg = err.message || String(err);
+  appendLog(msg, "error");
+  showBanner(`操作失败：${msg}`, "error");
+  showToast("操作失败", msg, "err", 6500);
+}
+
+function showBanner(msg, type = "warn") {
+  const b = $("globalBanner");
+  if (!msg) {
+    b.classList.add("hidden");
+    b.textContent = "";
+    return;
+  }
+  b.className = `banner ${type === "warn" ? "warn" : ""}`;
+  b.innerHTML = `<span>${msg}</span><button class="btn btn-sm btn-ghost" onclick="document.getElementById('globalBanner').classList.add('hidden')">忽略</button>`;
+}
+
+// ==================== Navigation ====================
+document.querySelectorAll(".nav-item").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    $(`tab-${btn.dataset.tab}`).classList.add("active");
+    setTimeout(() => {
+      if (state.swLegTable || state.status?.workspaceConfig?.legTable) {
+        drawLegTableChart(state.swLegTable || state.status.workspaceConfig.legTable);
+      }
+      if (state.pitchGravityResult) drawPitchGravityChart(state.pitchGravityResult);
+      if (state.tauArmResult) drawTauArmChart(state.tauArmResult);
+      renderScopePicker();
+      drawScope();
+    }, 30);
+  });
+});
+
+// ==================== SVG Arc Gauge Renderer ====================
+function arcPath(cx, cy, r, a0, a1) {
+  const x0 = cx + r * Math.cos(a0), y0 = cy + r * Math.sin(a0);
+  const x1 = cx + r * Math.cos(a1), y1 = cy + r * Math.sin(a1);
+  const large = Math.abs(a1 - a0) > Math.PI ? 1 : 0;
+  return `M ${x0.toFixed(1)} ${y0.toFixed(1)} A ${r} ${r} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+}
+
+function renderGaugeCard({ label, val, min, max, unit, fmt = (v) => v.toFixed(2), accent = "#d6a04b" }) {
+  const num = Number(val);
+  const valid = Number.isFinite(num);
+  const ratio = valid ? Math.max(0, Math.min(1, (num - min) / (max - min || 1))) : 0;
+  const startA = Math.PI * 0.8;
+  const sweepA = Math.PI * 1.4;
+  const endA = startA + sweepA * ratio;
+  return `
+    <div class="gauge-card">
+      <div class="gauge-label">${label}</div>
+      <svg viewBox="0 0 120 76" width="120" height="72">
+        <path d="${arcPath(60, 58, 42, startA, startA + sweepA)}" fill="none" stroke="#222735" stroke-width="8" stroke-linecap="round"/>
+        <path d="${arcPath(60, 58, 42, startA, endA)}" fill="none" stroke="${accent}" stroke-width="8" stroke-linecap="round"/>
+      </svg>
+      <div class="gauge-val">${valid ? fmt(num) : "--"}</div>
+      <div class="gauge-unit">${unit}</div>
+    </div>
+  `;
+}
+
+// ==================== Render Status & Telemetry ====================
+function renderStatus(st) {
+  const wasConnected = Boolean(state.status?.connected);
+  state.status = st;
+  if (!st) return;
+
+  const probes = st.probes || [];
+  const selProbe = $("selProbe");
+  const prevProbe = selProbe.value;
+  selProbe.innerHTML = probes.length
+    ? probes.map((p, i) => `<option value="${i}">${p.name || p.family.toUpperCase()}${p.serialHint ? ` (${p.serialHint})` : ""}</option>`).join("")
+    : `<option value="">未发现调试探针</option>`;
+  if (prevProbe && probes[prevProbe]) selProbe.value = prevProbe;
+
+  if (st.config) {
+    state.car = st.config.activeCar || "SENTRY";
+    state.board = st.config.activeBoard || "GIMBAL";
+    $("selCar").value = state.car;
+    $("selBoard").value = state.board;
+    if (!$("inpSwDir").value && st.config.swDefaultDir) $("inpSwDir").value = st.config.swDefaultDir;
+  }
+
+  $("btnConnect").disabled = st.connected;
+  $("btnDisconnect").disabled = !st.connected;
+  const lh = st.linkHealth?.state;
+  if (st.connected) {
+    state.lastDisconnectReason = null;
+    if (lh === "lost") {
+      $("badgeSwd").className = "pill pill-warn";
+      $("badgeSwd").textContent = "SWD 失联重试";
+    } else if (lh === "degraded") {
+      $("badgeSwd").className = "pill pill-warn";
+      $("badgeSwd").textContent = "SWD 波动";
+    } else {
+      $("badgeSwd").className = "pill pill-ok";
+      $("badgeSwd").textContent = "SWD 已连";
+    }
+  } else {
+    state.telem = null;
+    $("badgeMode").textContent = "MODE: --";
+    if (st.disconnectReason) {
+      $("badgeSwd").className = "pill pill-err";
+      $("badgeSwd").textContent = "SWD 断电/失联";
+      if (wasConnected || state.lastDisconnectReason !== st.disconnectReason) {
+        state.lastDisconnectReason = st.disconnectReason;
+        showToast("SWD 已自动断开", st.disconnectReason, "err", 5500);
+      }
+    } else {
+      state.lastDisconnectReason = null;
+      $("badgeSwd").className = "pill pill-off";
+      $("badgeSwd").textContent = "SWD 未连";
+    }
+  }
+
+  const idMatch = st.identityMatch;
+  const badgeId = $("badgeIdentity");
+  if (!st.connected) {
+    badgeId.className = "pill pill-dim";
+    badgeId.textContent = "ELF 待核验";
+    showBanner(st.disconnectReason ? `${st.disconnectReason}（重新上电后请点击【连接 SWD】）` : "", st.disconnectReason ? "error" : "warn");
+  } else if (idMatch && idMatch.ok) {
+    badgeId.className = "pill pill-ok";
+    badgeId.textContent = `JFT1 ✓ ${st.mcuIdentity.carName}/${st.mcuIdentity.boardName}`;
+    showBanner("");
+  } else {
+    badgeId.className = "pill pill-err";
+    badgeId.textContent = "ELF ✗ 不一致";
+    showBanner(idMatch ? idMatch.reason : "ELF 与板载固件签名不一致，禁止写参数！请先一键编译+烧录。", "error");
+  }
+
+  const esBtn = $("btnEstop");
+  esBtn.classList.toggle("active", Boolean(st.estopActive));
+  esBtn.innerHTML = st.estopActive
+    ? `<span class="estop-dot"></span> 已急停 · 点击解除`
+    : `<span class="estop-dot"></span> 急停 [SPACE]`;
+
+  $("sideTaskState").textContent = st.activeTask ? st.activeTask.phase : "空闲";
+  $("sideProgressBar").style.width = `${Math.round((st.activeTask?.progress || 0) * 100)}%`;
+
+  const elfId = st.elfInfo?.fwIdentity;
+  const mcuId = st.mcuIdentity;
+  $("sideElfTag").textContent = elfId ? `${elfId.carName}/${elfId.boardName} ${elfId.time}` : "--";
+  $("sideMcuTag").textContent = mcuId ? `${mcuId.carName}/${mcuId.boardName} ${mcuId.time}` : "--";
+
+  $("identityDetail").innerHTML = `
+    <span>工作区路径</span><strong>${st.config?.workspaceDir || "--"}</strong>
+    <span>活动 ELF</span><strong>${st.elfInfo?.elfPath || "--"}</strong>
+    <span>ELF 编译时间</span><strong>${elfId ? `${elfId.carName} / ${elfId.boardName} @ ${elfId.date} ${elfId.time}` : "无 JFT1 签名"}</strong>
+    <span>MCU 片内签名</span><strong>${mcuId ? `${mcuId.carName} / ${mcuId.boardName} @ ${mcuId.date} ${mcuId.time}` : (st.connected ? "未检测到 JFT1 签名" : "未连接")}</strong>
+    <span>ELF SHA256</span><strong>${st.elfInfo?.sha256?.slice(0, 18) || "--"}... (${st.elfInfo?.symbolCount || 0} 符号)</strong>
+    <span>残留 OpenOCD</span><strong>${(st.openocdProcesses || []).length} 个外部进程</strong>
+  `;
+
+  renderDmCanButtons();
+  renderTunerGroups();
+  renderScopePicker();
+  renderPitchLimitCompare();
+  const activeBoard = st.mcuIdentity?.boardName || state.board;
+  if (!state.telem) {
+    renderStandbyGauges(activeBoard);
+    renderMotorStatus(activeBoard, null, null);
+  }
+  if (st.workspaceConfig?.legTable?.length && !state.swLegTable) {
+    drawLegTableChart(st.workspaceConfig.legTable);
+    renderLegTableText(st.workspaceConfig.legTable);
+  }
+  // Auto-seed pitch gravity bounds from robot_param.h
+  const defs = st.workspaceConfig?.defines;
+  if (defs && Number.isFinite(defs.PITCH_MIN_ANGLE) && Number.isFinite(defs.PITCH_MAX_ANGLE)) {
+    if ($("pgMin").dataset.touched !== "1") $("pgMin").value = (defs.PITCH_MIN_ANGLE + 2).toFixed(1);
+    if ($("pgMax").dataset.touched !== "1") $("pgMax").value = (defs.PITCH_MAX_ANGLE - 2).toFixed(1);
+    if (defs.LEG_MASS && $("taMass").dataset.touched !== "1") $("taMass").value = defs.LEG_MASS;
+  }
+  syncManagedButtons();
+}
+
+function renderDmCanButtons() {
+  const board = state.mcuIdentity?.boardName || state.board;
+  const box = $("dmCanButtons");
+  if (board === "CHASSIS") {
+    box.innerHTML = `
+      <button class="btn btn-gold" onclick="sendDmCmd('CHASSIS', 1, this)">四条腿全部写零 (0xFE)</button>
+      <button class="btn btn-ghost" onclick="sendDmCmd('CHASSIS', 2, this)">四条腿清错使能 (0xFB)</button>
+      <button class="btn btn-ghost" onclick="sendDmCmd('CHASSIS', 10, this)">LF 单腿写零</button>
+      <button class="btn btn-ghost" onclick="sendDmCmd('CHASSIS', 11, this)">LB 单腿写零</button>
+      <button class="btn btn-ghost" onclick="sendDmCmd('CHASSIS', 12, this)">RB 单腿写零</button>
+      <button class="btn btn-ghost" onclick="sendDmCmd('CHASSIS', 13, this)">RF 单腿写零</button>
+    `;
+  } else {
+    box.innerHTML = `
+      <button class="btn btn-gold" onclick="sendDmCmd('GIMBAL', 1, this)">Yaw 电机写零 (0xFE)</button>
+      <button class="btn btn-gold" onclick="sendDmCmd('GIMBAL', 2, this)">Pitch 电机写零 (0xFE)</button>
+      <button class="btn btn-ghost" onclick="sendDmCmd('GIMBAL', 3, this)">Yaw + Pitch 清错恢复 (0xFB)</button>
+    `;
+  }
+}
+
+window.sendDmCmd = (board, cmd, btn) => withBusy(btn, "⏳ 下发中...", `发送 ${board} DM CAN 指令 cmd=${cmd}`, async () => {
+  await rpc("dm.calibCmd", { board, cmd });
+  appendLog(`已发送 ${board} DM CAN 指令 cmd=${cmd}`);
+  showToast("DM CAN 指令完成", `${board} cmd=${cmd} 已执行`, "ok");
+});
+
+function renderStandbyGauges(board) {
+  if (board === "CHASSIS") {
+    $("dashGauges").innerHTML = [
+      renderGaugeCard({ label: "质心高度 s_z", val: NaN, min: 0.05, max: 0.17, unit: "m", accent: "#4ade80" }),
+      renderGaugeCard({ label: "总支反力 nsum", val: NaN, min: 0, max: 160, unit: "N", accent: "#d6a04b" }),
+      renderGaugeCard({ label: "机身 Pitch (INS)", val: NaN, min: -25, max: 25, unit: "deg", accent: "#38bdf8" }),
+      renderGaugeCard({ label: "机身 Roll (INS)", val: NaN, min: -25, max: 25, unit: "deg", accent: "#c084fc" }),
+      renderGaugeCard({ label: "LF 关节 q[0]", val: NaN, min: -75, max: 5, unit: "deg", accent: "#ff1e38" }),
+      renderGaugeCard({ label: "LF 力矩 tau[0]", val: NaN, min: -12, max: 12, unit: "Nm", accent: "#fb923c" }),
+    ].join("");
+  } else {
+    $("dashGauges").innerHTML = [
+      renderGaugeCard({ label: "Pitch IMU 角", val: NaN, min: -45, max: 15, unit: "deg", accent: "#38bdf8" }),
+      renderGaugeCard({ label: "Pitch 力矩", val: NaN, min: -7, max: 7, unit: "Nm", accent: "#ff1e38" }),
+      renderGaugeCard({ label: "Pitch 跟踪误差", val: NaN, min: -10, max: 10, unit: "deg", accent: "#d6a04b" }),
+      renderGaugeCard({ label: "重力前馈输出", val: NaN, min: -5, max: 5, unit: "Nm", accent: "#4ade80" }),
+      renderGaugeCard({ label: "Pitch 转子温度", val: NaN, min: 20, max: 90, unit: "°C", accent: "#d6a04b" }),
+      renderGaugeCard({ label: "DM-IMU Yaw 累计", val: NaN, min: -180, max: 180, unit: "deg", accent: "#c084fc" }),
+    ].join("");
+  }
+}
+
+  const fmtVal = (v, d = 2, unit = "") => (Number.isFinite(Number(v)) ? `${Number(v).toFixed(d)}${unit}` : "--");
+
+  function renderCanPill(name, esr) {
+    if (!esr) return `<span class="pill pill-dim">${name}: --</span>`;
+    if (esr.boff) return `<span class="pill pill-err">${name}: BUS-OFF (TEC=${esr.tec})</span>`;
+    if (esr.epvf || esr.ewgf || esr.tec > 0 || esr.rec > 0) {
+      return `<span class="pill pill-warn">${name}: ${esr.lecName} TEC=${esr.tec} REC=${esr.rec}</span>`;
+    }
+    if (esr.lec && esr.lec !== 0) {
+      return `<span class="pill pill-dim">${name}: 历史=${esr.lecName}</span>`;
+    }
+    return `<span class="pill pill-ok">${name}: 正常</span>`;
+  }
+
+  function dmCardBadge(m, connected) {
+    if (!connected) return { cls: "pill-dim", text: "待机", cardCls: "" };
+    if (!m.ready) return { cls: "pill-off", text: "未初始化", cardCls: "" };
+    if (!m.online) return { cls: "pill-err", text: "CAN 离线", cardCls: "is-fault" };
+    if (m.state >= 0x08) return { cls: "pill-err", text: m.stateText, cardCls: "is-fault" };
+    if (m.stopFlag === 0) return { cls: "pill-warn", text: `ZERO_FORCE (${m.stateText})`, cardCls: "is-warn" };
+    if (m.state === 0x00) return { cls: "pill-warn", text: "失能 (0x00)", cardCls: "is-warn" };
+    return { cls: "pill-ok", text: "使能 · 在线", cardCls: "" };
+  }
+
+  function djiCardBadge(m, connected) {
+    if (!connected) return { cls: "pill-dim", text: "待机", cardCls: "" };
+    if (!m.ready) return { cls: "pill-off", text: "未初始化", cardCls: "" };
+    if (!m.online) return { cls: "pill-err", text: "CAN 离线", cardCls: "is-fault" };
+    if (m.stalled) return { cls: "pill-err", text: "疑似堵转/卡死", cardCls: "is-fault" };
+    if (m.stopFlag === 0) return { cls: "pill-warn", text: "停机 (STOP)", cardCls: "is-warn" };
+    return { cls: "pill-ok", text: "使能 · 在线", cardCls: "" };
+  }
+
+  function tempCls(t) {
+    if (!Number.isFinite(t)) return "";
+    if (t >= 80) return "text-red";
+    if (t >= 65) return "text-gold";
+    return "";
+  }
+
+  function renderDmMotorCard(m, connected) {
+    const b = dmCardBadge(m, connected);
+    const busLine = m.bus && m.bus !== "--"
+      ? `${m.bus} · tx=0x${Number(m.txId || 0).toString(16)} rx=0x${Number(m.rxId || 0).toString(16)}`
+      : "CAN --";
+    const isHip = m.legName !== undefined;
+    const rows = isHip ? [
+      ["髋角 q / q*", `${fmtVal(m.qDeg, 1, "°")} / ${fmtVal(m.qStarDeg, 1, "°")}`],
+      ["电机 total", fmtVal(m.totalDeg, 2, "°")],
+      ["扭矩 tau / cmd", `${fmtVal(m.torque, 2)} / ${fmtVal(m.tauCmd, 2)} Nm`],
+      ["角速度 vel", fmtVal(m.vel, 3, " rad/s")],
+      ["支持力 / 置信", `${fmtVal(m.nHat, 1, "N")} (${fmtVal(m.conf, 2)})`],
+      ["转子 / MOS 温", `<span class="${tempCls(m.tRotor)}">${fmtVal(m.tRotor, 0)}</span> / ${fmtVal(m.tMos, 0)} °C`],
+    ] : [
+      ["反馈 / 给定", `${fmtVal(m.fbAngleDeg, 2, "°")} / ${fmtVal(m.cmdDeg, 2, "°")}`],
+      ["电机 total / 单圈", `${fmtVal(m.totalDeg, 2, "°")} (${fmtVal(m.singleDeg, 1, "°")})`],
+      ["速度 电机/IMU", `${fmtVal(m.vel, 2)} / ${fmtVal(m.fbSpeedRad, 2)} r/s`],
+      ["实测扭矩", `${fmtVal(m.torque, 3, " Nm")}${Number.isFinite(m.gravFf) ? ` (FF ${m.gravFf.toFixed(2)})` : ""}`],
+      ["转子 / MOS 温", `<span class="${tempCls(m.tRotor)}">${fmtVal(m.tRotor, 0)}</span> / ${fmtVal(m.tMos, 0)} °C`],
+      ["守护计数 dmn", m.daemonTemp !== undefined ? `${m.daemonTemp}/${m.daemonReload ?? "--"}` : "--"],
+    ];
+    return `
+      <div class="motor-card ${b.cardCls}">
+        <div class="motor-card-top">
+          <div>
+            <div class="motor-name">${m.label}</div>
+            <div class="motor-meta-line">${busLine}</div>
+          </div>
+          <span class="pill ${b.cls}">${b.text}</span>
+        </div>
+        <div class="motor-kv">
+          ${rows.map(([k, v]) => `<div class="motor-kv-item"><span>${k}</span><strong>${v}</strong></div>`).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDjiMotorCard(m, connected) {
+    const b = djiCardBadge(m, connected);
+    const busLine = m.bus && m.bus !== "--"
+      ? `${m.bus} · ID ${m.txId ?? "--"}${m.rxId ? ` (0x${Number(m.rxId).toString(16)})` : ""}`
+      : "CAN --";
+    const rows = [
+      ["转速 / 目标", `${fmtVal(m.speedRpm, 0)} / ${fmtVal(m.refRpm, 0)} rpm`],
+      ["实测电流 / 给定", `${fmtVal(m.realCurrent, 0)} / ${fmtVal(m.setCurrent, 0)}`],
+      ["编码器 ecd", `${fmtVal(m.ecd, 0)} (${fmtVal(m.singleDeg, 1, "°")})`],
+      ["温度 / 守护", `<span class="${tempCls(m.tempC)}">${fmtVal(m.tempC, 0, "°C")}</span> · ${m.daemonTemp !== undefined ? `${m.daemonTemp}/${m.daemonReload ?? "--"}` : "--"}`],
+    ];
+    return `
+      <div class="motor-card ${b.cardCls}">
+        <div class="motor-card-top">
+          <div>
+            <div class="motor-name">${m.label}</div>
+            <div class="motor-meta-line">${busLine}</div>
+          </div>
+          <span class="pill ${b.cls}">${b.text}</span>
+        </div>
+        <div class="motor-kv">
+          ${rows.map(([k, v]) => `<div class="motor-kv-item"><span>${k}</span><strong>${v}</strong></div>`).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  function makeStandbyMotors(board) {
+    const legs = ["LF", "LB", "RB", "RF"];
+    const out = { gimbal: [], shoot: [], hips: [], wheels: [] };
+    if (board === "GIMBAL" || board === "ONE") {
+      out.gimbal = [
+        { key: "yawMotor", label: "Yaw 轴 (DM4310)" },
+        { key: "pitchMotor", label: "Pitch 轴 (DM4310)" },
+      ];
+      out.shoot = [
+        { key: "frictionL", label: "左摩擦轮 (M3508)" },
+        { key: "frictionR", label: "右摩擦轮 (M3508)" },
+        { key: "loader", label: "拨弹盘 (M2006)" },
+      ];
+    }
+    if (board === "CHASSIS" || board === "ONE") {
+      out.hips = legs.map((lg, i) => ({ key: `hip${i}`, label: `${lg} 髋关节 (DM4340)`, legName: lg }));
+      out.wheels = legs.map((lg, i) => ({ key: `driven${i}`, label: `W${i + 1} · ${lg} 行走轮 (M3508)`, legName: lg }));
+    }
+    return out;
+  }
+
+  function renderMotorStatus(board, motors, canEsr) {
+    const body = $("motorStatusBody");
+    const strip = $("tunerMotorStrip");
+    if (!body) return;
+    const connected = Boolean(state.status?.connected && motors);
+    const data = motors || makeStandbyMotors(board);
+
+    $("motorCardTitle").textContent = board === "CHASSIS"
+      ? "底盘板电机与关节实时状态 (4 髋关节 + 4 行走轮)"
+      : board === "ONE"
+      ? "单板全车电机与关节实时状态"
+      : "云台板电机与关节实时状态 (Yaw / Pitch + 发射机构)";
+    $("motorCardSub").textContent = connected ? `实时遥测 · ${board}` : `未连接 (${board} 视图)`;
+
+    if ($("canBusHealthStrip")) {
+      $("canBusHealthStrip").innerHTML = renderCanPill("CAN1", canEsr?.can1) + renderCanPill("CAN2", canEsr?.can2);
+    }
+
+    const parts = [];
+    if (data.gimbal?.length) {
+      parts.push(`
+        <div>
+          <div class="motor-subhead"><span>云台关节电机 (DM4310)</span><span>实时位置 · 速度 · 力矩 · 温度 · 故障状态字</span></div>
+          <div class="motor-grid two-wide">${data.gimbal.map((m) => renderDmMotorCard(m, connected)).join("")}</div>
+        </div>
+      `);
+    }
+    if (data.shoot?.length) {
+      parts.push(`
+        <div>
+          <div class="motor-subhead"><span>发射机构电机 (DJI M3508 / M2006)</span><span>摩擦轮与拨盘在线/堵转状态</span></div>
+          <div class="motor-grid three-wide">${data.shoot.map((m) => renderDjiMotorCard(m, connected)).join("")}</div>
+        </div>
+      `);
+    }
+    if (data.hips?.length) {
+      parts.push(`
+        <div>
+          <div class="motor-subhead"><span>底盘四腿髋关节电机 (DM4340)</span><span>LF / LB / RB / RF 实测角 · 力矩 · 温度 · 在线态</span></div>
+          <div class="motor-grid">${data.hips.map((m) => renderDmMotorCard(m, connected)).join("")}</div>
+        </div>
+      `);
+    }
+    if (data.wheels?.length) {
+      parts.push(`
+        <div>
+          <div class="motor-subhead"><span>底盘四轮驱动电机 (M3508 + C620)</span><span>转速 · 电流 · ecd · 堵转与 CAN 离线监测</span></div>
+          <div class="motor-grid">${data.wheels.map((m) => renderDjiMotorCard(m, connected)).join("")}</div>
+        </div>
+      `);
+    }
+    body.innerHTML = parts.join("");
+
+    if (strip) {
+      const chips = [];
+      for (const m of [...(data.gimbal || []), ...(data.hips || [])]) {
+        const b = dmCardBadge(m, connected);
+        const info = connected && m.ready ? `${m.stateText} ${fmtVal(m.tRotor, 0, "°C")}` : b.text;
+        chips.push(`<span class="pill ${b.cls}">${m.label.split(" ")[0]}: ${info}</span>`);
+      }
+      for (const m of [...(data.wheels || []), ...(data.shoot || [])]) {
+        const b = djiCardBadge(m, connected);
+        const info = connected && m.ready ? (m.stalled ? "堵转!" : `${fmtVal(m.speedRpm, 0, "rpm")} ${fmtVal(m.tempC, 0, "°C")}`) : b.text;
+        chips.push(`<span class="pill ${b.cls}">${m.label.replace(/\s*\([^)]+\)/, "")}: ${info}</span>`);
+      }
+      strip.innerHTML = chips.join("");
+    }
+  }
+
+  function renderTelemetry(snap) {
+  state.telem = snap;
+  const r = snap.raw || {};
+  const board = snap.board || state.board;
+  const mText = board === "CHASSIS" ? snap.chassisModeName : snap.modeName;
+  $("badgeMode").textContent = `MODE: ${mText || "--"}`;
+  renderMotorStatus(board, snap.motors, snap.canEsr);
+
+  if (board === "GIMBAL" || board === "ONE") {
+    const pDeg = r["gimbal_dbg_imu_pitch_deg"] ?? r["dmImu.pitch"];
+    const yDeg = r["dmImu.yaw_total"] ?? r["s_yaw_angle_fb"];
+    const pTrq = r["pitchMotor.torque"] ?? r["gimbal_dbg_pitch_torque"];
+    const pTemp = r["pitchMotor.t_rotor"];
+    const gFf = r["gimbal_pitch_gravity_ff"];
+    const pErr = r["gimbal_dbg_pitch_err_deg"];
+    $("dashGauges").innerHTML = [
+      renderGaugeCard({ label: "Pitch IMU 角", val: pDeg, min: -45, max: 15, unit: "deg", accent: "#38bdf8" }),
+      renderGaugeCard({ label: "Pitch 力矩", val: pTrq, min: -7, max: 7, unit: "Nm", accent: "#ff1e38" }),
+      renderGaugeCard({ label: "Pitch 跟踪误差", val: pErr, min: -10, max: 10, unit: "deg", accent: "#d6a04b" }),
+      renderGaugeCard({ label: "重力前馈输出", val: gFf, min: -5, max: 5, unit: "Nm", accent: "#4ade80" }),
+      renderGaugeCard({ label: "Pitch 转子温度", val: pTemp, min: 20, max: 90, unit: "°C", fmt: (v) => v.toFixed(1), accent: pTemp > 70 ? "#ff1e38" : "#d6a04b" }),
+      renderGaugeCard({ label: "DM-IMU Yaw 累计", val: yDeg, min: -180, max: 180, unit: "deg", accent: "#c084fc" }),
+    ].join("");
+
+    const pl = snap.pitchLimit || state.status?.pitchLimitState;
+    if (pl && pl.running) {
+      $("limCurImu").textContent = Number.isFinite(pDeg) ? `${pDeg.toFixed(2)} °` : "-- °";
+      if (Number.isFinite(pl.minImuDeg)) $("limMinImu").textContent = `${pl.minImuDeg.toFixed(2)} °`;
+      if (Number.isFinite(pl.maxImuDeg)) $("limMaxImu").textContent = `${pl.maxImuDeg.toFixed(2)} °`;
+      if (Number.isFinite(pl.sampleCount)) $("limSamples").textContent = String(pl.sampleCount);
+    }
+  } else {
+    const zActual = r["s_out.z"] ?? r["s_z"];
+    const nsum = r["s_out.dbg.nsum"];
+    const th = (r["chassisImu.pitch"] ?? (r["s_in.theta"] || 0) * 57.2958);
+    const ph = (r["chassisImu.roll"] ?? (r["s_in.phi"] || 0) * 57.2958);
+    $("dashGauges").innerHTML = [
+      renderGaugeCard({ label: "质心高度 s_z", val: zActual, min: 0.05, max: 0.17, unit: "m", fmt: (v) => v.toFixed(3), accent: "#4ade80" }),
+      renderGaugeCard({ label: "总支反力 nsum", val: nsum, min: 0, max: 160, unit: "N", fmt: (v) => v.toFixed(1), accent: "#d6a04b" }),
+      renderGaugeCard({ label: "机身 Pitch (INS)", val: th, min: -25, max: 25, unit: "deg", accent: "#38bdf8" }),
+      renderGaugeCard({ label: "机身 Roll (INS)", val: ph, min: -25, max: 25, unit: "deg", accent: "#c084fc" }),
+      renderGaugeCard({ label: "LF 关节 q[0]", val: (r["s_in.q[0]"] || 0) * 57.2958, min: -75, max: 5, unit: "deg", fmt: (v) => v.toFixed(1), accent: "#ff1e38" }),
+      renderGaugeCard({ label: "LF 力矩 tau[0]", val: r["s_in.tau[0]"], min: -12, max: 12, unit: "Nm", accent: "#fb923c" }),
+    ].join("");
+  }
+
+  // Evaluate ALL available channels for the active board so newly toggled signals immediately show history!
+  const catalog = buildBoardScopeCatalog(board);
+  const allVals = {};
+  for (const ch of catalog) {
+    const v = ch.fn(r);
+    if (Number.isFinite(v)) allVals[ch.id] = v;
+  }
+  pushScopeSample(allVals);
+
+  // Update live readback badges on Tuner tab inputs
+  document.querySelectorAll("[data-live-sym]").forEach((el) => {
+    const val = r[el.dataset.liveSym];
+    el.textContent = Number.isFinite(val) ? Number(val).toFixed(4) : "--";
+  });
+}
+
+// ==================== Live Tuner Parameter Descriptors ====================
+const GIMBAL_TUNER_GROUPS = [
+  {
+    title: "Pitch 重力补偿 & 摩擦前馈",
+    items: [
+      { label: "k_g 重力幅值 (Nm)", sym: "s_pitch_g_kg", macro: "GIMBAL_PITCH_GRAVITY_KG", min: 0, max: 5, step: 0.01 },
+      { label: "cg_deg 重心偏角 (°)", sym: "s_pitch_g_cg_deg", macro: "GIMBAL_PITCH_GRAVITY_CG_DEG", min: -90, max: 90, step: 0.2 },
+      { label: "offset 常值偏移 (Nm)", sym: "s_pitch_g_offset", macro: "GIMBAL_PITCH_GRAVITY_OFFSET", min: -2, max: 2, step: 0.01 },
+      { label: "sign 极性 (+1/-1)", sym: "s_pitch_g_sign", macro: "GIMBAL_PITCH_GRAVITY_SIGN", min: -1, max: 1, step: 1 },
+      { label: "Yaw 摩擦前馈系数", sym: "gimbal_yaw_fric_scale", macro: "GIMBAL_YAW_FRIC_SCALE", min: 0, max: 1.5, step: 0.02 },
+      { label: "Yaw 静摩擦门槛 (rad/s)", sym: "gimbal_yaw_fric_w_thresh", macro: "GIMBAL_YAW_FRIC_W_THRESH", min: 0.05, max: 3, step: 0.05 },
+    ],
+  },
+  {
+    title: "Pitch 双环 PID (DM 电机结构)",
+    items: [
+      { label: "Angle Kp", sym: "pitchMotor.ang_kp", macro: "GIMBAL_PITCH_ANGLE_KP", min: 0, max: 4, step: 0.02 },
+      { label: "Angle Ki", sym: "pitchMotor.ang_ki", macro: "GIMBAL_PITCH_ANGLE_KI", min: 0, max: 1, step: 0.005 },
+      { label: "Angle Kd", sym: "pitchMotor.ang_kd", macro: "GIMBAL_PITCH_ANGLE_KD", min: 0, max: 0.5, step: 0.002 },
+      { label: "Speed Kp", sym: "pitchMotor.spd_kp", macro: "GIMBAL_PITCH_SPEED_KP", min: 0, max: 5, step: 0.05 },
+      { label: "Speed Ki", sym: "pitchMotor.spd_ki", macro: "GIMBAL_PITCH_SPEED_KI", min: 0, max: 2, step: 0.01 },
+    ],
+  },
+  {
+    title: "Yaw 双环 PID (DM 电机结构)",
+    items: [
+      { label: "Angle Kp", sym: "yawMotor.ang_kp", macro: "GIMBAL_YAW_ANGLE_KP", min: 0, max: 4, step: 0.02 },
+      { label: "Angle Ki", sym: "yawMotor.ang_ki", macro: "GIMBAL_YAW_ANGLE_KI", min: 0, max: 1, step: 0.005 },
+      { label: "Angle Kd", sym: "yawMotor.ang_kd", macro: "GIMBAL_YAW_ANGLE_KD", min: 0, max: 0.5, step: 0.002 },
+      { label: "Speed Kp", sym: "yawMotor.spd_kp", macro: "GIMBAL_YAW_SPEED_KP", min: 0, max: 5, step: 0.05 },
+      { label: "Speed Ki", sym: "yawMotor.spd_ki", macro: "GIMBAL_YAW_SPEED_KI", min: 0, max: 2, step: 0.01 },
+    ],
+  },
+];
+
+const CHASSIS_TUNER_GROUPS = [
+  {
+    title: "虚拟悬挂阻抗 & 支撑前馈",
+    items: [
+      { label: "Kv 虚拟刚度 (Nm/rad)", sym: "s_Kv", macro: "KV_DEFAULT", min: 5, max: 120, step: 0.5 },
+      { label: "Dv 虚拟阻尼", sym: "s_Dv", macro: "DV_DEFAULT", min: 0.1, max: 15, step: 0.1 },
+      { label: "f_sus 内力补偿系数", sym: "s_f_sus", macro: "F_SUS", min: 0, max: 1, step: 0.02 },
+      { label: "terrain_level (仅RAM)", sym: "s_terrain_level_gain", macro: null, min: 0, max: 2, step: 0.05 },
+    ],
+  },
+  {
+    title: "双环姿态控制 (Pitch θ / Roll φ)",
+    items: [
+      { label: "Pitch 姿态 Kp", sym: "s_att_kp_th", macro: "ATT_KP_TH", min: 0, max: 600, step: 5 },
+      { label: "Pitch 姿态 Ki", sym: "s_att_ki_th", macro: "ATT_KI_TH", min: 0, max: 200, step: 2 },
+      { label: "Pitch 姿态 Kd", sym: "s_att_kd_th", macro: "ATT_KD_TH", min: 0, max: 100, step: 1 },
+      { label: "Roll 姿态 Kp", sym: "s_att_kp_ph", macro: "ATT_KP_PH", min: 0, max: 600, step: 5 },
+      { label: "Roll 姿态 Kd", sym: "s_att_kd_ph", macro: "ATT_KD_PH", min: 0, max: 100, step: 1 },
+      { label: "s_att_kq_th (角度通道)", sym: "s_att_kq_th", macro: "ATT_KQ_TH", min: 0, max: 5, step: 0.05 },
+      { label: "s_att_kqd_th (角速度)", sym: "s_att_kqd_th", macro: "ATT_KQD_TH", min: 0, max: 1, step: 0.01 },
+      { label: "s_att_kq_ph (横滚通道)", sym: "s_att_kq_ph", macro: "ATT_KQ_PH", min: 0, max: 5, step: 0.05 },
+      { label: "s_att_q_trim 姿态修剪", sym: "s_att_q_trim", macro: "ATT_Q_TRIM", min: 0, max: 0.5, step: 0.01 },
+    ],
+  },
+  {
+    title: "加速度载荷转移 & 过洞对齐",
+    items: [
+      { label: "ff_acc_gain 加速度前馈", sym: "s_ff_acc_gain", macro: "FF_ACC_GAIN", min: 0, max: 2, step: 0.05 },
+      { label: "com_off 质心偏置 (m)", sym: "s_com_off", macro: "FF_ACC_COM_OFF", min: -0.2, max: 0.2, step: 0.005 },
+      { label: "half_x 半轴距 (m)", sym: "s_half_x", macro: "FF_ACC_HALF_X", min: 0.05, max: 0.4, step: 0.005 },
+      { label: "half_y 半轮距 (m)", sym: "s_half_y", macro: "FF_ACC_HALF_Y", min: 0.05, max: 0.4, step: 0.005 },
+      { label: "tunnel_align_ki (仅RAM)", sym: "s_tunnel_align_ki", macro: null, min: 0, max: 5, step: 0.05 },
+      { label: "tunnel_align_tol (° 仅RAM)", sym: "s_tunnel_align_tol_deg", macro: null, min: 0.5, max: 15, step: 0.5 },
+    ],
+  },
+];
+
+let tunerRenderedBoard = null;
+function renderTunerGroups() {
+  const board = state.mcuIdentity?.boardName || state.board;
+  if (tunerRenderedBoard === board) return;
+  tunerRenderedBoard = board;
+  const groups = board === "CHASSIS" ? CHASSIS_TUNER_GROUPS : GIMBAL_TUNER_GROUPS;
+  const defs = state.status?.workspaceConfig?.defines || {};
+
+  $("tunerGroups").innerHTML = groups.map((g, gi) => `
+    <div class="chamfer-card">
+      <div class="card-head"><span class="card-title">${g.title}</span></div>
+      ${g.items.map((it, ii) => {
+        const initVal = it.macro && defs[it.macro] !== undefined ? defs[it.macro] : it.min;
+        return `
+          <div class="tuner-item">
+            <label title="${it.sym}">${it.label}</label>
+            <input type="range" min="${it.min}" max="${it.max}" step="${it.step}" value="${initVal}" data-tuner-range="${gi}_${ii}"/>
+            <input type="number" step="${it.step}" value="${initVal}" class="rog-input sm" data-tuner-num="${gi}_${ii}" data-sym="${it.sym}" data-macro="${it.macro || ""}"/>
+            <span class="live-read" data-live-sym="${it.sym}">--</span>
+          </div>
+        `;
+      }).join("")}
+    </div>
+  `).join("");
+
+  // Bind slider <-> number <-> SWD live RAM write
+  document.querySelectorAll("[data-tuner-range]").forEach((slider) => {
+    const id = slider.dataset.tunerRange;
+    const numEl = document.querySelector(`[data-tuner-num="${id}"]`);
+    slider.addEventListener("input", () => { numEl.value = slider.value; });
+    slider.addEventListener("change", () => applyTunerField(numEl));
+    numEl.addEventListener("change", () => {
+      slider.value = numEl.value;
+      applyTunerField(numEl);
+    });
+  });
+}
+
+async function applyTunerField(numEl) {
+  const val = Number(numEl.value);
+  const sym = numEl.dataset.sym;
+  const macro = numEl.dataset.macro;
+  if (macro) state.stagedMacros[macro] = val;
+  if (state.status?.connected) {
+    try {
+      await rpc("ram.write", { key: sym, value: val });
+      appendLog(`RAM 实时生效: ${sym} = ${val}`);
+    } catch (e) { toastError(e); }
+  }
+}
+
+let lastScopePickerSig = "";
+function renderScopePicker(force = false) {
+  const box = $("scopeChannelGroups");
+  if (!box) return;
+  const board = getActiveScopeBoard();
+  const sel = getSelectedScopeIds(board);
+  const filter = (state.scopeFilter || "").trim().toLowerCase();
+  const sig = `${board}|${sel.join(",")}|${filter}`;
+  if (!force && sig === lastScopePickerSig) return;
+  lastScopePickerSig = sig;
+
+  const catalog = buildBoardScopeCatalog(board);
+  if ($("scopeCountBadge")) {
+    $("scopeCountBadge").textContent = `已选 ${sel.length} / ${catalog.length} 路 (${board})`;
+  }
+
+  const byCat = new Map();
+  for (const ch of catalog) {
+    if (filter && !ch.label.toLowerCase().includes(filter) && !ch.id.toLowerCase().includes(filter) && !ch.cat.toLowerCase().includes(filter)) {
+      continue;
+    }
+    if (!byCat.has(ch.cat)) byCat.set(ch.cat, []);
+    byCat.get(ch.cat).push(ch);
+  }
+
+  const selSet = new Set(sel);
+  box.innerHTML = [...byCat.entries()].map(([catName, items]) => `
+    <div class="scope-cat-row">
+      <span class="scope-cat-label">${catName}</span>
+      <div class="scope-chips-wrap">
+        ${items.map((ch) => {
+          const idx = sel.indexOf(ch.id);
+          const on = selSet.has(ch.id);
+          const col = on ? SCOPE_COLORS[idx % SCOPE_COLORS.length] : null;
+          return `<span class="scope-ch-chip ${on ? "active" : ""}" data-scope-toggle="${ch.id}" style="${on ? `border-color:${col};box-shadow:inset 3px 0 0 ${col}` : ""}">${on ? "✓ " : "+ "}${ch.label}</span>`;
+        }).join("")}
+      </div>
+    </div>
+  `).join("") || `<div class="mini-note">没有匹配的变量名</div>`;
+}
+
+function toggleScopeChannel(id) {
+  const board = getActiveScopeBoard();
+  const cur = [...getSelectedScopeIds(board)];
+  const pos = cur.indexOf(id);
+  if (pos >= 0) cur.splice(pos, 1);
+  else cur.push(id);
+  saveSelectedScopeIds(board, cur);
+  renderScopePicker(true);
+  drawScope();
+}
+
+// ==================== Scope & Calibration Canvas Plots ====================
+function pushScopeSample(ch) {
+  if (state.scopePaused) return;
+  state.scopeHistory.push({ ts: Date.now(), ch });
+  if (state.scopeHistory.length > 180) state.scopeHistory.shift();
+  if ($("tab-tuner").classList.contains("active")) drawScope();
+}
+
+function setupCanvasHiDpi(cvs) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cvs.clientWidth || 500;
+  const h = cvs.clientHeight || 240;
+  if (cvs.width !== Math.round(w * dpr) || cvs.height !== Math.round(h * dpr)) {
+    cvs.width = Math.round(w * dpr);
+    cvs.height = Math.round(h * dpr);
+  }
+  const ctx = cvs.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+
+function drawGrid(ctx, w, h) {
+  ctx.fillStyle = "#0b0d12";
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = "#1c212d";
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 6; i++) {
+    const y = (h * i) / 6;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+  }
+  for (let i = 1; i < 10; i++) {
+    const x = (w * i) / 10;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+  }
+}
+
+function plotScopeLine(ctx, hist, id, lo, hi, color, w, h) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  let started = false;
+  hist.forEach((pt, idx) => {
+    const v = pt.ch[id];
+    if (!Number.isFinite(v)) return;
+    const x = (idx / Math.max(1, hist.length - 1)) * (w - 10) + 5;
+    const y = h - 10 - ((v - lo) / (hi - lo)) * (h - 20);
+    if (!started) { ctx.moveTo(x, y); started = true; }
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+}
+
+function drawScope() {
+  const cvs = $("cvsScope");
+  if (!cvs) return;
+  const { ctx, w, h } = setupCanvasHiDpi(cvs);
+  drawGrid(ctx, w, h);
+
+  const board = getActiveScopeBoard();
+  const catalog = buildBoardScopeCatalog(board);
+  const byId = Object.fromEntries(catalog.map((c) => [c.id, c]));
+  const selIds = getSelectedScopeIds(board).filter((id) => byId[id]);
+  const hist = state.scopeHistory;
+  const lastCh = hist.length ? hist[hist.length - 1].ch : {};
+
+  if ($("scopeLegend")) {
+    $("scopeLegend").innerHTML = selIds.length
+      ? selIds.map((id, idx) => {
+          const v = lastCh[id];
+          const col = SCOPE_COLORS[idx % SCOPE_COLORS.length];
+          return `<span class="scope-legend-chip" data-scope-toggle="${id}" title="点击移除此通道" style="color:${col}">■ ${byId[id].label}: ${Number.isFinite(v) ? v.toFixed(2) : "--"} ✕</span>`;
+        }).join("")
+      : `<span class="card-desc">未选中任何通道，请在下方变量列表中单击勾选</span>`;
+  }
+
+  if (hist.length < 2 || !selIds.length) return;
+
+  if (state.scopeNormalize) {
+    selIds.forEach((id, ki) => {
+      let lo = Infinity, hi = -Infinity;
+      for (const pt of hist) {
+        const v = pt.ch[id];
+        if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      }
+      if (!Number.isFinite(lo)) return;
+      const pad = Math.max(1e-3, (hi - lo) * 0.12);
+      plotScopeLine(ctx, hist, id, lo - pad, hi + pad, SCOPE_COLORS[ki % SCOPE_COLORS.length], w, h);
+    });
+    ctx.fillStyle = "#8b95a7";
+    ctx.font = "11px Consolas, monospace";
+    ctx.fillText("100% (独立归一化)", 6, 14);
+    ctx.fillText("0%", 6, h - 5);
+    return;
+  }
+
+  let minV = Infinity, maxV = -Infinity;
+  for (const pt of hist) {
+    for (const id of selIds) {
+      const v = pt.ch[id];
+      if (Number.isFinite(v)) { minV = Math.min(minV, v); maxV = Math.max(maxV, v); }
+    }
+  }
+  if (!Number.isFinite(minV)) return;
+  const pad = Math.max(0.5, (maxV - minV) * 0.12);
+  minV -= pad; maxV += pad;
+
+  selIds.forEach((id, ki) => {
+    plotScopeLine(ctx, hist, id, minV, maxV, SCOPE_COLORS[ki % SCOPE_COLORS.length], w, h);
+  });
+
+  ctx.fillStyle = "#8b95a7";
+  ctx.font = "11px Consolas, monospace";
+  ctx.fillText(maxV.toFixed(2), 6, 14);
+  ctx.fillText(minV.toFixed(2), 6, h - 5);
+}
+
+function drawLegTableChart(rows) {
+  const cvs = $("cvsLegTable");
+  if (!cvs || !rows || rows.length < 2) return;
+  const { ctx, w, h } = setupCanvasHiDpi(cvs);
+  drawGrid(ctx, w, h);
+  const padL = 44, padR = 16, padT = 16, padB = 26;
+  const qMin = Math.min(...rows.map((r) => r.hip));
+  const qMax = Math.max(...rows.map((r) => r.hip));
+  const hMin = Math.min(...rows.map((r) => r.height));
+  const hMax = Math.max(...rows.map((r) => r.height));
+  const toX = (q) => padL + ((q - qMin) / (qMax - qMin || 1)) * (w - padL - padR);
+  const toY = (z) => h - padB - ((z - hMin) / (hMax - hMin || 1)) * (h - padT - padB);
+
+  ctx.strokeStyle = "#d6a04b";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  rows.forEach((r, idx) => {
+    const x = toX(r.hip), y = toY(r.height);
+    if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  ctx.fillStyle = "#38bdf8";
+  rows.forEach((r) => {
+    ctx.beginPath(); ctx.arc(toX(r.hip), toY(r.height), 3, 0, Math.PI * 2); ctx.fill();
+  });
+
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "11px Consolas, monospace";
+  ctx.fillText(`height (m): ${hMin.toFixed(3)}..${hMax.toFixed(3)}`, padL, 12);
+  ctx.fillText(`hip (rad): ${qMin.toFixed(3)} .. ${qMax.toFixed(3)}`, padL, h - 6);
+}
+
+function renderLegTableText(rows) {
+  $("legTableSummary").innerHTML = `
+    <table class="rog-tbl">
+      <thead><tr><th>#</th><th>hip (rad)</th><th>height (m)</th><th>r_eff (m)</th></tr></thead>
+      <tbody>${rows.map((r, i) => `<tr><td>${i}</td><td>${r.hip.toFixed(5)}</td><td>${r.height.toFixed(5)}</td><td>${r.r_eff.toFixed(5)}</td></tr>`).join("")}</tbody>
+    </table>
+  `;
+}
+
+function drawPitchGravityChart(fit) {
+  const cvs = $("cvsPitchGravity");
+  if (!cvs || !fit?.rawPoints?.length) return;
+  const { ctx, w, h } = setupCanvasHiDpi(cvs);
+  drawGrid(ctx, w, h);
+  const pts = fit.rawPoints;
+  const pad = 34;
+  const thMin = Math.min(...pts.map((p) => p.thetaDeg)) - 2;
+  const thMax = Math.max(...pts.map((p) => p.thetaDeg)) + 2;
+  const ys = pts.map((p) => p.torqueNm);
+  const yMin = Math.min(...ys) - 0.3;
+  const yMax = Math.max(...ys) + 0.3;
+  const toX = (x) => pad + ((x - thMin) / (thMax - thMin || 1)) * (w - pad * 2);
+  const toY = (y) => h - pad - ((y - yMin) / (yMax - yMin || 1)) * (h - pad * 2);
+
+  // Fitted curve
+  ctx.strokeStyle = "#ff1e38";
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  for (let i = 0; i <= 80; i++) {
+    const th = thMin + ((thMax - thMin) * i) / 80;
+    const pred = fit.offset + fit.sign * fit.k_g * Math.cos(((th + fit.cg_deg) * Math.PI) / 180);
+    const x = toX(th), y = toY(pred);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // Scattered UP (cyan) & DN (gold) dots
+  pts.forEach((p) => {
+    ctx.fillStyle = p.dir === "up" ? "#38bdf8" : "#d6a04b";
+    ctx.beginPath(); ctx.arc(toX(p.thetaDeg), toY(p.torqueNm), 4, 0, Math.PI * 2); ctx.fill();
+  });
+
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "11px Consolas, monospace";
+  ctx.fillText(`UP(cyan) / DN(gold) / Fit(red)   tau ∈ [${yMin.toFixed(2)}, ${yMax.toFixed(2)}] Nm`, pad, 14);
+  ctx.fillText(`theta ∈ [${thMin.toFixed(1)}°, ${thMax.toFixed(1)}°]`, pad, h - 8);
+}
+
+function drawTauArmChart(res) {
+  const cvs = $("cvsTauArm");
+  const legTable = state.status?.workspaceConfig?.legTable;
+  if (!cvs || !res?.tauArmTables || !legTable) return;
+  const { ctx, w, h } = setupCanvasHiDpi(cvs);
+  drawGrid(ctx, w, h);
+  const pad = 34;
+  const allVals = res.tauArmTables.flat();
+  const qMin = Math.min(...legTable.map((r) => r.hip));
+  const qMax = Math.max(...legTable.map((r) => r.hip));
+  const yMin = Math.min(...allVals) - 0.1;
+  const yMax = Math.max(...allVals) + 0.1;
+  const toX = (q) => pad + ((q - qMin) / (qMax - qMin || 1)) * (w - pad * 2);
+  const toY = (v) => h - pad - ((v - yMin) / (yMax - yMin || 1)) * (h - pad * 2);
+  const legColors = ["#ff1e38", "#38bdf8", "#4ade80", "#d6a04b"];
+  const legNames = ["LF", "LB", "RB", "RF"];
+
+  res.tauArmTables.forEach((arr, li) => {
+    ctx.strokeStyle = legColors[li];
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    arr.forEach((val, idx) => {
+      const x = toX(legTable[idx].hip), y = toY(val);
+      if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.fillStyle = legColors[li];
+    ctx.fillText(legNames[li], pad + li * 42, 14);
+  });
+}
+
+// ==================== Event Bindings ====================
+$("btnToggleMiniLog").onclick = () => {
+  $("miniLogDrawer").classList.toggle("hidden");
+  $("btnToggleMiniLog").textContent = $("miniLogDrawer").classList.contains("hidden") ? "实时日志 ▲" : "实时日志 ▼";
+};
+$("btnCloseMiniLog").onclick = () => {
+  $("miniLogDrawer").classList.add("hidden");
+  $("btnToggleMiniLog").textContent = "实时日志 ▲";
+};
+$("btnClearMiniLog").onclick = () => {
+  $("logConsole").textContent = "";
+  $("miniLogConsole").textContent = "";
+  $("lastLogLine").textContent = "日志已清空";
+};
+
+$("btnRefreshProbes").onclick = () => withBusy($("btnRefreshProbes"), "⏳", "扫描 USB 调试探针", async () => {
+  await rpc("probes.list");
+  const st = await rpc("status.get");
+  renderStatus(st);
+  const cnt = (st.probes || []).length;
+  showToast("探针扫描完成", cnt ? `发现 ${cnt} 个探针: ${st.probes.map((p) => p.name).join(", ")}` : "未发现已插入的调试探针", cnt ? "ok" : "warn");
+});
+$("btnKillOpenocd").onclick = () => withBusy($("btnKillOpenocd"), "⏳ 清理中...", "清理残留 OpenOCD 进程", async () => {
+  await rpc("openocd.killAll");
+  renderStatus(await rpc("status.get"));
+  appendLog("已清理外部 OpenOCD 进程");
+  showToast("已清理外部 OpenOCD", "USB 探针句柄已释放", "ok");
+});
+$("selCar").onchange = async (e) => {
+  try {
+    renderStatus(await rpc("config.save", { activeCar: e.target.value }));
+    showToast("已切换车型", e.target.value, "ok", 2200);
+  } catch (err) { toastError(err); }
+};
+$("selBoard").onchange = async (e) => {
+  try {
+    state.telem = null;
+    renderStatus(await rpc("config.save", { activeBoard: e.target.value }));
+    showToast("已切换目标板视图", `${e.target.value}（仅切换界面/待编目标；如需更新固件请点编译并烧录）`, "ok", 2800);
+  } catch (err) { toastError(err); }
+};
+$("btnConnect").onclick = () => withBusy($("btnConnect"), "⏳ 连接中...", "连接 DAP-Link SWD", async () => {
+  const probes = state.status?.probes || [];
+  const idx = Number($("selProbe").value || 0);
+  const st = await rpc("connect", { probe: probes[idx] || null, speedKhz: 4000 });
+  renderStatus(st);
+  const msg = st.identityMatch?.ok
+    ? `验证通过 (${st.mcuIdentity.carName}/${st.mcuIdentity.boardName})`
+    : (st.identityMatch?.reason || "SWD 已连接");
+  appendLog(`DAP-Link SWD 已连接: ${msg}`);
+  showToast("SWD 连接成功", msg, st.identityMatch?.ok ? "ok" : "warn", 4500);
+});
+$("btnDisconnect").onclick = () => withBusy($("btnDisconnect"), "⏳ 断开中...", "断开 SWD 连接", async () => {
+  await rpc("disconnect");
+  renderStatus(await rpc("status.get"));
+  showToast("SWD 已断开", "", "info", 2200);
+});
+$("btnEstop").onclick = async () => {
+  try {
+    const res = await rpc("estop.set", { enable: !state.status?.estopActive });
+    showToast(res.active ? "急停已激活！" : "已解除软件急停", res.active ? "目标强制进入 ZERO_FORCE" : "可恢复调试", res.active ? "err" : "ok");
+  } catch (e) { toastError(e); }
+};
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Space" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
+    e.preventDefault();
+    $("btnEstop").click();
+  }
+});
+
+// Build & Flash
+function getTargetBoardMacro() {
+  const car = $("selCar").value;
+  const board = $("selBoard").value;
+  return `${car}_${board}_BOARD`;
+}
+$("btnInspectElf").onclick = () => withBusy($("btnInspectElf"), "⏳ 解析中...", "刷新并解析 ELF 符号表", async () => {
+  await rpc("elf.inspect");
+  const st = await rpc("status.get");
+  renderStatus(st);
+  const id = st.elfInfo?.fwIdentity;
+  showToast("ELF 解析完成", id ? `${id.carName}/${id.boardName} @ ${id.time} (${st.elfInfo.symbolCount} 符号)` : "ELF 已更新", "ok");
+});
+$("btnBuildOnly").onclick = () => withBusy($("btnBuildOnly"), "⏳ 编译中...", `切换并编译 ${getTargetBoardMacro()}`, async () => {
+  const macro = getTargetBoardMacro();
+  appendLog(`切换板型宏并编译 ${macro}...`);
+  const res = await rpc("build.run", { car: $("selCar").value, activeBoard: macro });
+  appendLog("CMake 编译完成！");
+  showToast("编译完成", res.elfInfo ? `${res.elfInfo.carName}/${res.elfInfo.boardName} @ ${res.elfInfo.time}` : macro, "ok");
+});
+$("btnFlashOnly").onclick = () => withBusy($("btnFlashOnly"), "⏳ 烧录中...", "OpenOCD 烧录当前 ELF", async () => {
+  const probes = state.status?.probes || [];
+  const idx = Number($("selProbe").value || 0);
+  appendLog("开始通过 OpenOCD 烧录 ELF...");
+  await rpc("flash.run", { probe: probes[idx] || null, reconnect: true });
+  renderStatus(await rpc("status.get"));
+  appendLog("烧录校验完成并已重连 SWD！");
+  showToast("烧录成功并重连", "已核验 JFT1 固件签名", "ok", 4500);
+});
+$("btnBuildFlash").onclick = () => withBusy($("btnBuildFlash"), "⏳ 构建烧录中...", `编译并烧录 ${getTargetBoardMacro()}`, async () => {
+  const macro = getTargetBoardMacro();
+  appendLog(`1/2 编译 ${macro}...`);
+  await rpc("build.run", { car: $("selCar").value, activeBoard: macro });
+  appendLog("2/2 烧录固件并验证 JFT1 签名...");
+  const probes = state.status?.probes || [];
+  const idx = Number($("selProbe").value || 0);
+  await rpc("flash.run", { probe: probes[idx] || null, reconnect: true });
+  renderStatus(await rpc("status.get"));
+  appendLog("一键切换+编译+烧录+验签全部完成！");
+  showToast("构建烧录全部完成", `${macro} 已就绪`, "ok", 4500);
+});
+
+// Backups
+async function refreshBackups() {
+  try {
+    const list = await rpc("config.backups.list");
+    $("backupsList").innerHTML = list.length
+      ? list.slice(0, 8).map((b) => `
+          <div class="backup-item">
+            <div><strong>${b.id}</strong><span>${b.files.map((f) => f.name).join(", ")}</span></div>
+            <button class="btn btn-sm btn-ghost" onclick="rollbackId('${b.id}', this)">回滚到此版本</button>
+          </div>
+        `).join("")
+      : `<div class="mini-note">暂无源码修改备份（修改配置时自动保存备份到 D:\\Jellyfish_Tuner\\backups）</div>`;
+  } catch (e) { toastError(e); }
+}
+$("btnRefreshBackups").onclick = () => withBusy($("btnRefreshBackups"), "⏳", "刷新历史备份", async () => {
+  await refreshBackups();
+  showToast("已刷新备份列表", "", "ok", 2000);
+});
+window.rollbackId = (id, btn) => withBusy(btn, "⏳ 回滚中...", `回滚配置备份 ${id}`, async () => {
+  await rpc("config.backups.rollback", { backupId: id });
+  appendLog(`已回滚备份 ${id}`);
+  renderStatus(await rpc("status.get"));
+  showToast("回滚完成", id, "ok");
+});
+
+// Geometry & Zeroing
+$("btnStartPitchLim").onclick = () => withBusy($("btnStartPitchLim"), "⏳ 开启中...", "开启 Pitch 限位记录", async () => {
+  await rpc("calib.pitchLimit.start");
+  $("pitchLimStatus").textContent = "记录中 (请扳动云台)";
+  renderStatus(await rpc("status.get"));
+  showToast("已开始记录 Pitch 限位", "ZERO_FORCE 下轻掰云台至上下极限各停 0.5s", "ok", 4500);
+});
+function getPitchMarginDeg() {
+  const raw = Number($("inpPitchMargin")?.value ?? state.pitchLimitMarginDeg);
+  if (!Number.isFinite(raw) || raw < 0) {
+    throw new Error("安全余量不能为负数，请输入 >= 0 的角度值");
+  }
+  return Number(raw.toFixed(2));
+}
+
+function getEffectivePitchLimits(cur, marginDeg) {
+  if (!cur) return null;
+  const effMin = Number((cur.recommendedMinAngle + marginDeg).toFixed(2));
+  const effMax = Number((cur.recommendedMaxAngle - marginDeg).toFixed(2));
+  if (effMin >= effMax) {
+    throw new Error(`余量 ${marginDeg.toFixed(2)}° 过大，导致 MIN (${effMin}°) >= MAX (${effMax}°)`);
+  }
+  return { effMin, effMax };
+}
+
+function applyPitchMargin({ showFeedback = true } = {}) {
+  const m = getPitchMarginDeg();
+  state.pitchLimitMarginDeg = m;
+  if ($("pitchMarginAppliedNote")) {
+    $("pitchMarginAppliedNote").textContent = `生效余量: ${m.toFixed(2)}°`;
+    $("pitchMarginAppliedNote").className = `pill ${m === 0 ? "pill-warn" : "pill-dim"}`;
+  }
+  if ($("pitchMarginZeroWarn")) {
+    $("pitchMarginZeroWarn").classList.toggle("hidden", m !== 0);
+  }
+  let eff = null;
+  if (state.pitchLimitResult) {
+    eff = getEffectivePitchLimits(state.pitchLimitResult, m);
+  }
+  renderPitchLimitCompare();
+  if (showFeedback) {
+    if (m === 0) {
+      appendLog("Pitch 安全余量已应用为 0.00°（注意：未留防撞缓冲，仍可执行写入）", "warn");
+      showToast("余量已设 0° (未留缓冲)", eff ? `拟写 [${eff.effMin}°, ${eff.effMax}°]，仍可执行` : "仍可执行写入", "warn", 3800);
+    } else {
+      appendLog(`Pitch 安全余量已应用: ${m.toFixed(2)}°${eff ? ` -> 拟写 [${eff.effMin}°, ${eff.effMax}°]` : ""}`);
+      showToast("已应用安全余量", `${m.toFixed(2)}°${eff ? ` -> [${eff.effMin}°, ${eff.effMax}°]` : ""}`, "ok", 2800);
+    }
+  }
+}
+
+$("inpPitchMargin")?.addEventListener("input", () => {
+  const v = Number($("inpPitchMargin").value);
+  if (Number.isFinite(v) && v >= 0) applyPitchMargin({ showFeedback: false });
+});
+$("btnApplyPitchMargin")?.addEventListener("click", () => {
+  try { applyPitchMargin({ showFeedback: true }); } catch (e) { toastError(e); }
+});
+
+function renderPitchLimitCompare() {
+  const box = $("pitchLimCompare");
+  if (!box) return;
+  const defs = state.status?.workspaceConfig?.defines || {};
+  const codeMin = defs.PITCH_MIN_ANGLE;
+  const codeMax = defs.PITCH_MAX_ANGLE;
+  const cur = state.pitchLimitResult;
+  const prev = state.prevPitchLimitResult;
+  const m = state.pitchLimitMarginDeg;
+  let eff = null;
+  try { eff = cur ? getEffectivePitchLimits(cur, m) : null; } catch { eff = null; }
+
+  const fmt = (v) => Number.isFinite(Number(v)) ? `${Number(v).toFixed(2)}°` : "--";
+  const fmtD = (a, b) => {
+    if (!Number.isFinite(Number(a)) || !Number.isFinite(Number(b))) return "--";
+    const d = Number(a) - Number(b);
+    return `${d >= 0 ? "+" : ""}${d.toFixed(2)}°`;
+  };
+  const dMin = eff ? fmtD(eff.effMin, codeMin) : "--";
+  const dMax = eff ? fmtD(eff.effMax, codeMax) : "--";
+
+  box.innerHTML = `
+    <table class="rog-tbl">
+      <thead><tr><th>限位项</th><th>代码原值</th><th>上次原始</th><th>本次原始</th><th>含余量拟写 (-${m.toFixed(2)}°)</th><th>相对代码误差 Δ</th></tr></thead>
+      <tbody>
+        <tr><td>抬头 MIN</td><td>${fmt(codeMin)}</td><td>${prev ? fmt(prev.recommendedMinAngle) : "--"}</td><td>${cur ? fmt(cur.recommendedMinAngle) : "--"}</td><td class="text-cyan">${eff ? fmt(eff.effMin) : "--"}</td><td class="text-gold">${dMin}</td></tr>
+        <tr><td>低头 MAX</td><td>${fmt(codeMax)}</td><td>${prev ? fmt(prev.recommendedMaxAngle) : "--"}</td><td>${cur ? fmt(cur.recommendedMaxAngle) : "--"}</td><td class="text-gold">${eff ? fmt(eff.effMax) : "--"}</td><td class="text-gold">${dMax}</td></tr>
+      </tbody>
+    </table>
+  `;
+}
+
+$("btnStopPitchLim").onclick = () => withBusy($("btnStopPitchLim"), "⏳ 结算中...", "停止 Pitch 限位记录", async () => {
+  const res = await rpc("calib.pitchLimit.stop");
+  if (state.pitchLimitResult) state.prevPitchLimitResult = state.pitchLimitResult;
+  state.pitchLimitResult = res;
+  $("pitchLimStatus").textContent = "已捕获";
+  $("limMinImu").textContent = `${res.recommendedMinAngle} °`;
+  $("limMaxImu").textContent = `${res.recommendedMaxAngle} °`;
+  $("limSamples").textContent = String(res.sampleCount);
+  applyPitchMargin({ showFeedback: false });
+  renderStatus(await rpc("status.get"));
+  showToast("已捕获机械极限", `原始=[${res.recommendedMinAngle}°, ${res.recommendedMaxAngle}°]`, "ok");
+});
+$("btnSavePitchLim").onclick = () => {
+  if (!state.pitchLimitResult) return;
+  try {
+    applyPitchMargin({ showFeedback: false });
+    const m = state.pitchLimitMarginDeg;
+    const eff = getEffectivePitchLimits(state.pitchLimitResult, m);
+    let warnOnce = null;
+    if (m === 0 && !state.zeroMarginWriteWarned) {
+      state.zeroMarginWriteWarned = true;
+      warnOnce = "⚠ 首次提醒：当前未设置安全余量（0°），直接写入将按原始极值更新 robot_param.h，可能含手掰形变导致顶限位。是否需要设置余量（如 0.3°~0.8°）？如确认无需余量，直接点击【确认写入并备份】即可（后续写入不再重复提醒）。";
+      showToast("是否设置安全余量？(仅提示一次)", "当前余量为 0°，可在弹窗确认或返回填入余量", "warn", 5500);
+    }
+    openDiffModal("写入云台 Pitch 限位到 robot_param.h", {
+      defines: {
+        PITCH_MIN_ANGLE: eff.effMin,
+        PITCH_MAX_ANGLE: eff.effMax,
+      },
+    }, warnOnce);
+  } catch (e) { toastError(e); }
+};
+
+$("btnMeasureImuFlat").onclick = () => withBusy($("btnMeasureImuFlat"), "⏳ 采样中...", "采样底盘水平地面 IMU", async () => {
+  const res = await rpc("calib.chassisImuFlat", { durationMs: 1500 });
+  const text = `1.5s 水平采样 (${res.count} 帧): Pitch=${res.meanPitchDeg}° (±${res.stdPitchDeg}°), Roll=${res.meanRollDeg}° (±${res.stdRollDeg}°), Yaw=${res.meanYawDeg}°`;
+  $("imuFlatResult").textContent = text;
+  showToast("IMU 采样完成", `Pitch=${res.meanPitchDeg}°, Roll=${res.meanRollDeg}°`, "ok");
+});
+
+$("btnCaptureLegZero").onclick = () => withBusy($("btnCaptureLegZero"), "⏳ 采集中...", "采集四腿贴地零位", async () => {
+  const res = await rpc("calib.chassisLegZero");
+  state.legZeroResult = res;
+  $("legZeroTable").innerHTML = `
+    <table class="rog-tbl">
+      <thead><tr><th>腿</th><th>total_angle</th><th>旧 zero</th><th>新 zero</th><th>差值</th></tr></thead>
+      <tbody>${res.rows.map((r) => `<tr><td>${r.name}</td><td>${r.measuredTotalDeg}°</td><td>${r.oldZeroDeg}°</td><td class="text-gold">${r.newZeroDeg}°</td><td>${r.deltaDeg >= 0 ? "+" : ""}${r.deltaDeg}°</td></tr>`).join("")}</tbody>
+    </table>
+    ${res.warning ? `<div class="mini-note" style="margin-top:6px;color:#fcd34d">${res.warning}</div>` : ""}
+  `;
+  syncManagedButtons();
+  showToast("已生成四腿 LEG_CALIB 预览", res.warning ? "请确认模式警告信息" : "可直接写入 chassis.c", res.warning ? "warn" : "ok");
+});
+$("btnSaveLegZero").onclick = () => {
+  if (!state.legZeroResult) return;
+  openDiffModal("写入 LEG_CALIB 到 chassis.c", {
+    legCalib: state.legZeroResult.rows.map((r) => ({ zero_deg: r.newZeroDeg, hip_sign: r.hip_sign, wheel_sign: r.wheel_sign })),
+  });
+};
+
+function runSwExtract(analyticalOnly, btn) {
+  return withBusy(btn, "⏳ 提取中...", analyticalOnly ? "解析快速重算 LEG_TABLE" : "调用 SolidWorks COM 提取装配体", async () => {
+    const res = await rpc("calib.swLegExtract", { swDir: $("inpSwDir").value, analyticalOnly });
+    state.swLegTable = res.rows;
+    drawLegTableChart(res.rows);
+    renderLegTableText(res.rows);
+    syncManagedButtons();
+    appendLog(`LEG_TABLE 25 点计算完成！高度范围 ${res.rows[0].height.toFixed(4)} ~ ${res.rows[24].height.toFixed(4)} m`);
+    showToast("LEG_TABLE 生成成功", `行程 ${res.rows[0].height.toFixed(4)} ~ ${res.rows[24].height.toFixed(4)} m`, "ok");
+  });
+}
+$("btnSwExtractAna").onclick = () => runSwExtract(true, $("btnSwExtractAna"));
+$("btnSwExtractLive").onclick = () => runSwExtract(false, $("btnSwExtractLive"));
+$("btnSaveLegTable").onclick = () => {
+  if (!state.swLegTable) return;
+  openDiffModal("写入 SolidWorks LEG_TABLE[25] 到 chassis_leg.c", { legTable: state.swLegTable });
+};
+
+// Auto Calibration
+["pgMin", "pgMax", "taMass"].forEach((id) => $(id).addEventListener("input", () => { $(id).dataset.touched = "1"; }));
+
+$("btnAbortTask").onclick = () => withBusy($("btnAbortTask"), "⏳ 中止中...", "中止当前标定任务", async () => {
+  await rpc("calib.abort");
+  showToast("已发送中止信号", "正在安全恢复原始状态", "warn");
+});
+
+$("btnRunPitchGravity").onclick = () => withBusy($("btnRunPitchGravity"), "⏳ 扫角中...", "Pitch 重力双向扫角标定", async () => {
+  $("pitchGravityResult").textContent = "正在执行双向扫角，请保持云台周围无干涉...";
+  const fit = await rpc("calib.pitchGravity.start", {
+    minDeg: Number($("pgMin").value),
+    maxDeg: Number($("pgMax").value),
+    stepDeg: Number($("pgStep").value),
+    settleMs: Number($("pgSettle").value),
+    maxTorqueNm: Number($("pgMaxTau").value),
+  });
+  state.pitchGravityResult = fit;
+  drawPitchGravityChart(fit);
+  $("pitchGravityResult").textContent =
+    `拟合完成 (${fit.totalCount} 点, ${fit.pairedCount} 组双向消迟滞配对)\n` +
+    `---------------------------------------------\n` +
+    `k_g    = ${fit.k_g.toFixed(4)} Nm   (原: ${fit.origParams.k_g.toFixed(4)})\n` +
+    `cg_deg = ${fit.cg_deg.toFixed(2)} °     (原: ${fit.origParams.cg_deg.toFixed(2)})\n` +
+    `offset = ${fit.offset.toFixed(4)} Nm  (原: ${fit.origParams.offset.toFixed(4)})\n` +
+    `sign   = ${fit.sign}\n` +
+    `---------------------------------------------\n` +
+    `拟合优度 R²     = ${fit.r2.toFixed(5)}\n` +
+    `均方根误差 RMSE = ${fit.rmse.toFixed(4)} Nm\n` +
+    `平均单程库仑迟滞 = ±${fit.meanHystNm.toFixed(4)} Nm`;
+  syncManagedButtons();
+  showToast("Pitch 重力拟合完成", `k_g=${fit.k_g.toFixed(3)}, cg=${fit.cg_deg.toFixed(1)}°, R²=${fit.r2.toFixed(4)}`, "ok", 5000);
+});
+
+$("btnApplyPitchGravityRam").onclick = () => withBusy($("btnApplyPitchGravityRam"), "⏳ 写入中...", "写新重力参数到 RAM 试跑", async () => {
+  const f = state.pitchGravityResult;
+  if (!f) throw new Error("请先运行重力拟合");
+  await rpc("ram.write", { key: "s_pitch_g_kg", value: Number(f.k_g.toFixed(4)) });
+  await rpc("ram.write", { key: "s_pitch_g_cg_deg", value: Number(f.cg_deg.toFixed(2)) });
+  await rpc("ram.write", { key: "s_pitch_g_offset", value: Number(f.offset.toFixed(4)) });
+  appendLog("新重力参数已实时写入 RAM，可轻拨摇杆体感测试！");
+  showToast("已热写入 RAM", "请推动摇杆体感验证重力补偿手感", "ok");
+});
+$("btnSavePitchGravityCode").onclick = () => {
+  const f = state.pitchGravityResult;
+  if (!f) return;
+  openDiffModal("写入 Pitch 重力前馈参数到 robot_param.h", {
+    defines: {
+      GIMBAL_PITCH_GRAVITY_KG: Number(f.k_g.toFixed(4)),
+      GIMBAL_PITCH_GRAVITY_CG_DEG: Number(f.cg_deg.toFixed(2)),
+      GIMBAL_PITCH_GRAVITY_OFFSET: Number(f.offset.toFixed(4)),
+    },
+  });
+};
+
+$("btnRunTauArm").onclick = () => withBusy($("btnRunTauArm"), "⏳ 扫高中...", "底盘四腿双向扫高辨识", async () => {
+  $("tauArmResult").textContent = "正在执行底盘四腿双向扫高，请确保地面平整、拨轮回中...";
+  const res = await rpc("calib.chassisTauArm.start", {
+    massKg: Number($("taMass").value),
+    numSteps: Number($("taSteps").value),
+    settleMs: Number($("taSettle").value),
+  });
+  state.tauArmResult = res;
+  drawTauArmChart(res);
+  $("tauArmResult").textContent =
+    `四腿分腿 TAU_ARM_TABLE 辨识完成 (M=${res.legMass} kg, ${res.stepRecords.length} 组采样)\n` +
+    res.diagnostics.map((d) =>
+      `${d.name}: q=[${d.qCoveredMin.toFixed(3)}, ${d.qCoveredMax.toFixed(3)}] rad | 最大单程迟滞=±${d.maxHystNm.toFixed(3)} Nm | tau_arm=[${d.row[0].toFixed(3)} .. ${d.row[d.row.length - 1].toFixed(3)}]`
+    ).join("\n");
+  syncManagedButtons();
+  showToast("TAU_ARM_TABLE 辨识完成", "4x25 分腿曲线已绘制，可预览写入代码", "ok", 5000);
+});
+$("btnSaveTauArmCode").onclick = () => {
+  if (!state.tauArmResult) return;
+  openDiffModal("写入 4x25 分腿 TAU_ARM_TABLE 到 chassis_leg.c", { tauArmTable: state.tauArmResult.tauArmTables });
+};
+
+$("btnExportCalibCsv").onclick = () => withBusy($("btnExportCalibCsv"), "⏳ 导出中...", "导出标定样本 CSV", async () => {
+  if (state.pitchGravityResult?.rawPoints?.length) {
+    const hdr = "dir,targetDeg,thetaDeg,torqueNm,stdTauNm,errDeg";
+    const rows = state.pitchGravityResult.rawPoints.map((p) => `${p.dir},${p.targetDeg},${p.thetaDeg},${p.torqueNm},${p.stdTauNm},${p.errDeg}`);
+    const r = await rpc("export.csv", { filename: "pitch_gravity", csv: [hdr, ...rows].join("\n") });
+    appendLog(`已导出 CSV: ${r.path}`);
+    showToast("CSV 导出成功", r.path, "ok");
+  } else if (state.tauArmResult?.stepRecords?.length) {
+    const hdr = "dir,targetZ,zActual,theta,phi,q0,q1,q2,q3,arm0,arm1,arm2,arm3";
+    const rows = state.tauArmResult.stepRecords.map((s) => `${s.dir},${s.targetZ},${s.zActual},${s.theta},${s.phi},${s.legs.map((l) => l.q).join(",")},${s.legs.map((l) => l.tauArm).join(",")}`);
+    const r = await rpc("export.csv", { filename: "tau_arm", csv: [hdr, ...rows].join("\n") });
+    appendLog(`已导出 CSV: ${r.path}`);
+    showToast("CSV 导出成功", r.path, "ok");
+  } else {
+    throw new Error("当前没有可导出的标定采样数据");
+  }
+});
+
+// Live Tuner Save & Scope
+$("btnScopePause").onclick = () => {
+  state.scopePaused = !state.scopePaused;
+  $("btnScopePause").textContent = state.scopePaused ? "恢复波形" : "暂停波形";
+  showToast(state.scopePaused ? "示波器已冻结" : "示波器已恢复实时刷新", "", "info", 1800);
+};
+$("btnScopeClear").onclick = () => {
+  state.scopeHistory = [];
+  drawScope();
+  showToast("示波器缓存已清空", "", "info", 1500);
+};
+$("chkScopeNormalize").onchange = (e) => {
+  state.scopeNormalize = Boolean(e.target.checked);
+  drawScope();
+};
+$("btnScopeResetCh").onclick = () => {
+  const board = getActiveScopeBoard();
+  const defs = buildBoardScopeCatalog(board).filter((c) => c.def).map((c) => c.id);
+  saveSelectedScopeIds(board, defs);
+  renderScopePicker(true);
+  drawScope();
+  showToast("已恢复默认常用通道", `${board}: ${defs.length} 路`, "ok", 2000);
+};
+$("btnScopeTogglePicker").onclick = () => {
+  state.scopePickerOpen = !state.scopePickerOpen;
+  $("scopePickerBox").classList.toggle("hidden", !state.scopePickerOpen);
+  $("btnScopeTogglePicker").textContent = state.scopePickerOpen ? "收起变量列表 ▲" : "展开变量列表 ▼";
+  setTimeout(drawScope, 20);
+};
+$("inpScopeFilter").addEventListener("input", (e) => {
+  state.scopeFilter = e.target.value;
+  renderScopePicker(true);
+});
+$("tab-tuner").addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-scope-toggle]");
+  if (chip) toggleScopeChannel(chip.dataset.scopeToggle);
+});
+$("btnPreviewDiff").onclick = () => {
+  if (!Object.keys(state.stagedMacros).length) {
+    showToast("暂无已修改滑条参数", "可拖动下方滑条或在右侧直接点击【固化全部修改到源码】", "warn");
+    return showBanner("暂无通过实时调参滑条修改的宏参数，或点击【固化全部修改到源码】预览", "warn");
+  }
+  openDiffModal("实时调参参数写回源码预览", { defines: { ...state.stagedMacros } });
+};
+$("btnWriteTunedCode").onclick = () => {
+  const defines = {};
+  document.querySelectorAll("[data-tuner-num]").forEach((el) => {
+    if (el.dataset.macro) defines[el.dataset.macro] = Number(el.value);
+  });
+  openDiffModal("写回当前调参页全部参数到源码", { defines });
+};
+
+// Diff Modal
+let pendingPatch = null;
+async function openDiffModal(title, patch, noticeText = null) {
+  try {
+    setActivity("生成 Diff 预览...", true);
+    const dry = await rpc("config.dryRunPatch", { car: $("selCar").value, patch });
+    pendingPatch = patch;
+    $("modalTitle").textContent = title;
+    const noticeHtml = noticeText
+      ? `<div class="mini-note" style="margin-bottom:8px;color:#fcd34d;border-color:var(--gold)">${noticeText}</div>`
+      : "";
+    $("modalBody").innerHTML = noticeHtml + (dry.diffs.length
+      ? `<table class="rog-tbl"><thead><tr><th>文件</th><th>对象/宏</th><th>原值 (代码当前)</th><th>新值预览</th><th>差值 / 变化 Δ</th></tr></thead><tbody>${dry.diffs.map((d) => {
+          const same = d.oldValue !== undefined && String(d.oldValue) === String(d.newNum ?? d.value);
+          const dCls = same ? "" : (Math.abs(d.delta || 0) > 0.5 ? "text-red" : "text-gold");
+          return `<tr><td>${d.file}</td><td>${d.macro || d.note || ""}</td><td>${d.oldValue ?? "--"}</td><td class="text-cyan">${d.value || ""}</td><td class="${dCls}">${d.deltaText ?? "--"}</td></tr>`;
+        }).join("")}</tbody></table>`
+      : `<div class="mini-note">与当前文件一致，无需修改</div>`);
+    $("diffModal").classList.remove("hidden");
+  } catch (e) { toastError(e); } finally { setActivity("就绪", false); }
+}
+$("btnCloseModal").onclick = $("btnModalCancel").onclick = () => $("diffModal").classList.add("hidden");
+$("btnModalConfirm").onclick = () => withBusy($("btnModalConfirm"), "⏳ 写入中...", "备份并写回源码", async () => {
+  if (!pendingPatch) return;
+  const res = await rpc("config.applyPatch", { car: $("selCar").value, patch: pendingPatch });
+  $("diffModal").classList.add("hidden");
+  appendLog(`源码已写入并自动备份 (${res.touched.join(", ")})；请点击【一键切换+编译并烧录】生效到板子。`);
+  await refreshBackups();
+  renderStatus(await rpc("status.get"));
+  showToast("源码修改已写入", res.touched.length ? "已创建自动备份，记得重新编译烧录" : "文件内容无变化", "ok", 4500);
+});
+
+// Serial & DM Tools
+async function refreshComList() {
+  try {
+    const ports = await rpc("serial.list");
+    $("selCom").innerHTML = ports.length
+      ? ports.map((p) => `<option value="${p.port}">${p.port} · ${p.description || ""}</option>`).join("")
+      : `<option value="">未检测到串口</option>`;
+    return ports;
+  } catch (e) { toastError(e); return []; }
+}
+$("btnRefreshCom").onclick = () => withBusy($("btnRefreshCom"), "⏳ 扫描中...", "扫描串口设备", async () => {
+  const ports = await refreshComList();
+  showToast("串口扫描完成", `发现 ${ports.length} 个 COM 口`, "ok", 2200);
+});
+$("btnOpenCom").onclick = () => withBusy($("btnOpenCom"), "⏳ 打开中...", "打开串口", async () => {
+  const port = $("selCom").value;
+  if (!port) throw new Error("请先选择串口");
+  await rpc("serial.open", { port, baud: Number($("selBaud").value) });
+  if (!state.status) state.status = {};
+  state.status.serialOpen = true;
+  syncManagedButtons();
+  appendLog(`串口已打开: ${port}`);
+  showToast("串口已连接", `${port} @ ${$("selBaud").value}`, "ok");
+});
+$("btnCloseCom").onclick = () => withBusy($("btnCloseCom"), "⏳ 关闭中...", "关闭串口", async () => {
+  await rpc("serial.close");
+  if (state.status) state.status.serialOpen = false;
+  syncManagedButtons();
+  showToast("串口已关闭", "", "info", 2000);
+});
+$("btnImuReadCfg").onclick = () => withBusy($("btnImuReadCfg"), "⏳ 读取中...", "读取 DM-IMU 配置", async () => {
+  await rpc("dmImu.cmd", { action: "readConfig" });
+  appendLog("已发送读 DM-IMU 配置请求");
+  showToast("配置读取请求已下发", "请查看下方 DM-IMU 状态栏", "ok");
+});
+$("btnImuSetCan1M").onclick = () => withBusy($("btnImuSetCan1M"), "⏳ 配置中...", "配置 DM-IMU 为 CAN 1Mbps + 保存", async () => {
+  await rpc("dmImu.cmd", { action: "configCan1M" });
+  appendLog("DM-IMU-L1 已配置为 CAN 1Mbps + 主动输出并保存到 Flash！");
+  showToast("DM-IMU 配置已保存", "CAN 1Mbps + 主动输出生效", "ok");
+});
+$("btnImuGyroCal").onclick = () => withBusy($("btnImuGyroCal"), "⏳ 校准中...", "执行 DM-IMU 陀螺零偏校准 (~3.5s)", async () => {
+  appendLog("开始 DM-IMU-L1 静态陀螺仪零偏校准，请保持静止 3.5 秒...");
+  await rpc("dmImu.cmd", { action: "gyroCal" });
+  appendLog("陀螺仪零偏校准完成！");
+  showToast("陀螺零偏校准完成", "模块校准数据已生效", "ok");
+});
+$("btnImuYawZero").onclick = () => withBusy($("btnImuYawZero"), "⏳ 置零中...", "DM-IMU Yaw 归零", async () => {
+  await rpc("dmImu.cmd", { action: "yawZero" });
+  appendLog("已发送 Yaw 归零");
+  showToast("Yaw 已归零", "", "ok", 2200);
+});
+$("btnImuReboot").onclick = () => withBusy($("btnImuReboot"), "⏳ 重启中...", "重启 DM-IMU", async () => {
+  await rpc("dmImu.cmd", { action: "reboot" });
+  appendLog("DM-IMU 重启指令已发送");
+  showToast("DM-IMU 正在复位", "", "warn");
+});
+
+document.querySelectorAll("[data-launch]").forEach((btn) => {
+  btn.onclick = () => withBusy(btn, "⏳ 启动中...", `启动桌面工具 ${btn.dataset.launch}`, async () => {
+    await rpc("desktopTool.launch", { tool: btn.dataset.launch });
+    appendLog(`已启动桌面工具: ${btn.dataset.launch}`);
+    showToast("外部工具已启动", btn.dataset.launch, "ok");
+  });
+});
+$("btnClearLogs").onclick = () => {
+  $("logConsole").textContent = "";
+  $("miniLogConsole").textContent = "";
+  $("lastLogLine").textContent = "日志已清空";
+};
+
+// ==================== GitHub Auth + VS Code SCM + GitLens Graph ====================
+const GRAPH_COLORS = ["#38bdf8", "#ff1e38", "#d6a04b", "#4ade80", "#c084fc", "#fb923c"];
+const gitState = {
+  auth: null,
+  repoTarget: "firmware", // "firmware" (D:\Common_Project\suspension_infantry) | "host" (D:\Jellyfish_Tuner Host_Win)
+  overview: null,
+  graph: null,
+  selectedFile: null,
+  selectedCommit: null,
+};
+
+function escHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderDiffHtml(diffText) {
+  const lines = String(diffText || "").split(/\r?\n/);
+  return lines.map((ln) => {
+    const safe = escHtml(ln);
+    if (ln.startsWith("+++ ") || ln.startsWith("--- ") || ln.startsWith("diff --git") || ln.startsWith("index ")) {
+      return `<span class="diff-hdr">${safe}</span>`;
+    }
+    if (ln.startsWith("@@")) return `<span class="diff-hunk">${safe}</span>`;
+    if (ln.startsWith("+")) return `<span class="diff-add">${safe}</span>`;
+    if (ln.startsWith("-")) return `<span class="diff-del">${safe}</span>`;
+    return `<span>${safe}\n</span>`;
+  }).join("");
+}
+
+function renderCommitSvg(row, maxCols) {
+  const H = 28;
+  const MID = 14;
+  const CW = 14;
+  const PX = 9;
+  const w = Math.max(maxCols || 1, 2) * CW + PX * 2;
+  const cx = (col) => PX + col * CW;
+  const colColor = (cIdx) => GRAPH_COLORS[cIdx % GRAPH_COLORS.length];
+
+  const paths = [];
+  for (const e of row.topEdges || []) {
+    const x1 = cx(e.from), x2 = cx(e.to), col = colColor(e.color);
+    if (x1 === x2) {
+      paths.push(`<line x1="${x1}" y1="0" x2="${x2}" y2="${MID}" stroke="${col}" stroke-width="2"/>`);
+    } else {
+      paths.push(`<path d="M ${x1} 0 C ${x1} 7, ${x2} 7, ${x2} ${MID}" fill="none" stroke="${col}" stroke-width="2"/>`);
+    }
+  }
+  for (const e of row.bottomEdges || []) {
+    const x1 = cx(e.from), x2 = cx(e.to), col = colColor(e.color);
+    if (x1 === x2) {
+      paths.push(`<line x1="${x1}" y1="${MID}" x2="${x2}" y2="${H}" stroke="${col}" stroke-width="2"/>`);
+    } else {
+      paths.push(`<path d="M ${x1} ${MID} C ${x1} 21, ${x2} 21, ${x2} ${H}" fill="none" stroke="${col}" stroke-width="2"/>`);
+    }
+  }
+  const nx = cx(row.lane || 0);
+  const nc = colColor(row.color || 0);
+  const isHead = (row.refs || []).some((r) => r.kind === "head");
+  const isMerge = (row.parents || []).length > 1;
+  if (isHead) {
+    paths.push(`<circle cx="${nx}" cy="${MID}" r="6.2" fill="none" stroke="#fff" stroke-width="1.5"/>`);
+  }
+  paths.push(`<circle cx="${nx}" cy="${MID}" r="${isMerge ? 4.3 : 3.6}" fill="${isMerge ? "#0d0f14" : nc}" stroke="${nc}" stroke-width="2"/>`);
+  return `<svg class="git-graph-svg" width="${w}" height="${H}" viewBox="0 0 ${w} ${H}">${paths.join("")}</svg>`;
+}
+
+function renderGitAuthGate(auth) {
+  gitState.auth = auth;
+  const logged = Boolean(auth?.loggedIn && auth?.user);
+  $("gitLoginGate").classList.toggle("hidden", logged);
+  $("gitWorkbench").classList.toggle("hidden", !logged);
+  $("gitHeaderUserBox").classList.toggle("hidden", !logged);
+  if ($("sideGitUser")) {
+    $("sideGitUser").textContent = logged ? `@${auth.user.login}` : "未登录";
+    $("sideGitUser").style.color = logged ? "#86efac" : "#8b95a7";
+  }
+  if (!logged) {
+    const p = auth?.preview || {};
+    $("gitPreviewMeta").textContent = p.githubRepoFullName
+      ? `本地仓库: ${p.workspaceDir} · 远端: ${p.githubRepoFullName}`
+      : `本地工作区: ${p.workspaceDir || "--"}`;
+  } else {
+    $("gitUserPill").textContent = `@${auth.user.login}${auth.user.name && auth.user.name !== auth.user.login ? ` (${auth.user.name})` : ""} · ${auth.authMethod || "GitHub"}`;
+  }
+}
+
+function setRepoTarget(target) {
+  gitState.repoTarget = target === "host" ? "host" : "firmware";
+  gitState.selectedFile = null;
+  gitState.selectedCommit = null;
+  $("btnTargetFirmware")?.classList.toggle("active", gitState.repoTarget === "firmware");
+  $("btnTargetHost")?.classList.toggle("active", gitState.repoTarget === "host");
+  if ($("inpGitCommitMsg")) {
+    $("inpGitCommitMsg").placeholder = gitState.repoTarget === "host"
+      ? "输入上位机 (Host_Win) Commit 消息（仅提交上位机变更，Ctrl+Enter 提交）..."
+      : "输入固件代码 Commit 消息（仅提交当前固件分支变更，Ctrl+Enter 提交）...";
+  }
+}
+
+async function refreshHostUpdateBadge(silent = true) {
+  if (!gitState.auth?.loggedIn) return;
+  try {
+    const u = await rpc("host.checkUpdate");
+    const pill = $("hostUpdateStatusPill");
+    const side = $("sideHostUpdate");
+    if (!u.remoteExists) {
+      if (pill) { pill.className = "pill pill-warn"; pill.textContent = `Host_Win (${u.headHash}) 远端未推送`; }
+      if (side) { side.textContent = `${u.headHash} (未推)`; side.style.color = "#fcd34d"; }
+      return u;
+    }
+    if (u.behind > 0) {
+      if (pill) { pill.className = "pill pill-warn"; pill.textContent = `Host_Win 可更新 ↓${u.behind} (${u.remoteHead})`; }
+      if (side) { side.textContent = `有更新 ↓${u.behind}`; side.style.color = "#fcd34d"; }
+      showToast("发现上位机新版本 (Host_Win)", `origin/Host_Win 领先 ${u.behind} 个提交：${u.latestRemoteSubject}（可在 GitHub 页一键下拉更新）`, "warn", 5500);
+    } else {
+      if (pill) { pill.className = "pill pill-ok"; pill.textContent = `Host_Win 已最新 (${u.headHash}${u.ahead > 0 ? ` ↑${u.ahead}` : ""})`; }
+      if (side) { side.textContent = `${u.headHash} 最新`; side.style.color = "#86efac"; }
+    }
+    return u;
+  } catch (e) {
+    if (!silent) toastError(e);
+    return null;
+  }
+}
+
+async function refreshGitAuth() {
+  const auth = await rpc("github.status");
+  renderGitAuthGate(auth);
+  if (auth.loggedIn) {
+    await refreshGitWorkbench(false);
+    refreshHostUpdateBadge(true);
+  }
+}
+
+async function refreshGitWorkbench(forceGithubRefresh = false) {
+  if (!gitState.auth?.loggedIn) return;
+  const repoTarget = gitState.repoTarget;
+  const [ov, graph] = await Promise.all([
+    rpc("git.overview", { repoTarget, forceGithubRefresh }),
+    rpc("git.graph", {
+      repoTarget,
+      allBranches: repoTarget === "firmware" ? $("chkGitAllBranches").checked : false,
+      branch: "HEAD",
+      limit: 80,
+      search: $("inpGitSearch").value.trim(),
+    }),
+  ]);
+  gitState.overview = ov;
+  gitState.graph = graph;
+  renderGitOverview(ov);
+  renderGitGraph(graph);
+}
+
+function renderGitOverview(ov) {
+  if (!ov) return;
+  const gh = ov.githubInfo;
+  const originRem = (ov.remotes || []).find((r) => r.name === "origin") || (ov.remotes || [])[0];
+  const ghErrNote = ov.githubError ? `<span class="pill pill-warn" title="${escHtml(ov.githubError)}">GitHub API 离线/限流</span>` : "";
+  if (gh) {
+    $("gitRepoMeta").innerHTML = `
+      <strong class="text-gold" style="font-size:14px">${escHtml(gh.fullName)}</strong>
+      <span class="pill ${gh.private ? "pill-warn" : "pill-ok"}">${gh.private ? "Private 私有" : "Public"}</span>
+      <span class="pill pill-dim">★ ${gh.stars} · ⑂ ${gh.forks} · Issues/PR ${gh.openIssues}</span>
+      <span class="pill pill-dim">默认分支: ${escHtml(gh.defaultBranch)} · PR: ${gh.openPulls?.length || 0}</span>
+      <span class="card-desc">${escHtml(gh.description)}</span>
+      ${ghErrNote}
+    `;
+    $("btnGitOpenRepo").dataset.url = gh.htmlUrl;
+  } else {
+    $("gitRepoMeta").innerHTML = `
+      <strong class="text-gold">${escHtml(originRem?.github?.fullName || originRem?.fetchUrl || "本地 Git 仓库")}</strong>
+      <span class="pill pill-dim">HEAD @ ${escHtml(ov.headHash || "--")}</span>
+      ${ghErrNote}
+    `;
+    $("btnGitOpenRepo").dataset.url = originRem?.github ? `https://github.com/${originRem.github.fullName}` : "https://github.com";
+  }
+
+  // Branches select
+  const localOpts = (ov.localBranches || []).map((b) =>
+    `<option value="${escHtml(b.name)}" ${b.current ? "selected" : ""}>⎇ ${escHtml(b.name)} (${b.sha})</option>`
+  );
+  const remoteOpts = (ov.remoteBranches || []).map((b) =>
+    `<option value="${escHtml(b.name)}">☁ ${escHtml(b.name)} (${b.sha})</option>`
+  );
+  $("selGitBranch").innerHTML = `<optgroup label="本地分支">${localOpts.join("")}</optgroup><optgroup label="远端分支">${remoteOpts.join("")}</optgroup>`;
+
+  // Sync badge
+  const syncEl = $("gitSyncBadge");
+  if (!ov.upstream) {
+    syncEl.className = "pill pill-warn";
+    syncEl.textContent = `${ov.branch} (无上游追踪)`;
+  } else if (ov.ahead === 0 && ov.behind === 0) {
+    syncEl.className = "pill pill-ok";
+    syncEl.textContent = `✓ ${ov.upstream} 已同步`;
+  } else {
+    syncEl.className = "pill pill-warn";
+    syncEl.textContent = `${ov.upstream} ↑${ov.ahead} ↓${ov.behind}`;
+  }
+
+  // Changes lists
+  const staged = ov.staged || [];
+  const changed = [
+    ...(ov.unstaged || []).map((f) => ({ ...f, untracked: false })),
+    ...(ov.untracked || []).map((f) => ({ ...f, untracked: true })),
+  ];
+  const stashes = ov.stashes || [];
+  $("gitStagedCnt").textContent = String(staged.length);
+  $("gitChangedCnt").textContent = String(changed.length);
+  $("gitStashCnt").textContent = String(stashes.length);
+  $("gitDirtyBadge").textContent = `${staged.length + changed.length} 更改`;
+  $("gitDirtyBadge").className = `pill ${staged.length + changed.length > 0 ? "pill-warn" : "pill-ok"}`;
+
+  const codeCls = (c) => (c === "D" ? "git-code-D" : c === "A" || c === "U" ? "git-code-A" : "git-code-M");
+
+  $("gitStagedList").innerHTML = staged.length
+    ? staged.map((f) => `
+        <div class="git-file-row ${gitState.selectedFile?.path === f.path && gitState.selectedFile?.staged ? "active" : ""}" data-git-file="${escHtml(f.path)}" data-staged="1" data-untracked="0">
+          <span class="git-code-badge ${codeCls(f.code)}">${escHtml(f.code)}</span>
+          <span class="git-file-path" title="${escHtml(f.path)}">${escHtml(f.path)}</span>
+          <span class="git-row-btns">
+            <button class="btn-mini" data-unstage="${escHtml(f.path)}" title="取消暂存">－</button>
+          </span>
+        </div>
+      `).join("")
+    : `<div class="mini-note" style="padding:5px 8px">暂无已暂存更改</div>`;
+
+  $("gitChangedList").innerHTML = changed.length
+    ? changed.map((f) => `
+        <div class="git-file-row ${gitState.selectedFile?.path === f.path && !gitState.selectedFile?.staged ? "active" : ""}" data-git-file="${escHtml(f.path)}" data-staged="0" data-untracked="${f.untracked ? "1" : "0"}">
+          <span class="git-code-badge ${codeCls(f.code)}">${escHtml(f.code)}</span>
+          <span class="git-file-path" title="${escHtml(f.path)}">${escHtml(f.path)}</span>
+          <span class="git-row-btns">
+            <button class="btn-mini" data-discard="${escHtml(f.path)}" data-untracked="${f.untracked ? "1" : "0"}" title="放弃此文件修改">↺</button>
+            <button class="btn-mini" data-stage="${escHtml(f.path)}" title="暂存 git add">＋</button>
+          </span>
+        </div>
+      `).join("")
+    : `<div class="mini-note" style="padding:5px 8px">工作区干净</div>`;
+
+  $("gitStashList").innerHTML = stashes.length
+    ? stashes.map((s) => `
+        <div class="git-file-row">
+          <span class="git-file-path" title="${escHtml(s.message)}">${escHtml(s.ref)}: ${escHtml(s.message)}</span>
+          <span class="git-row-btns">
+            <button class="btn-mini" data-stash-act="pop" data-stash-idx="${s.index}">Pop</button>
+            <button class="btn-mini" data-stash-act="drop" data-stash-idx="${s.index}">删</button>
+          </span>
+        </div>
+      `).join("")
+    : `<div class="mini-note" style="padding:5px 8px">无储藏记录</div>`;
+
+  $("gitCmdHistory").innerHTML = (ov.cmdLogs || []).slice(-4).reverse().map((l) =>
+    `<div style="color:${l.isError ? "#fda4af" : "#94a3b8"}">&gt; ${escHtml(l.cmd)} → ${escHtml((l.out || "OK").split(/\r?\n/)[0])}</div>`
+  ).join("");
+}
+
+function renderGitGraph(graph) {
+  const box = $("gitGraphBody");
+  if (!graph || !graph.rows?.length) {
+    box.innerHTML = `<div class="mini-note" style="margin:8px">没有匹配的 Commit 记录</div>`;
+    $("gitGraphCount").textContent = "0 条";
+    return;
+  }
+  $("gitGraphCount").textContent = `${graph.rows.length} 条记录`;
+  const maxCols = graph.maxCols || 2;
+  const refCls = (k) => (k === "head" ? "git-ref-head" : k === "remote" ? "git-ref-remote" : k === "tag" ? "git-ref-tag" : "git-ref-branch");
+  box.innerHTML = graph.rows.map((r) => `
+    <div class="git-graph-row ${gitState.selectedCommit === r.hash ? "active" : ""}" data-commit-hash="${r.hash}">
+      ${renderCommitSvg(r, maxCols)}
+      <div class="git-commit-msg">
+        ${(r.refs || []).map((rf) => `<span class="git-ref-pill ${refCls(rf.kind)}">${escHtml(rf.label)}</span>`).join("")}
+        <span class="git-commit-subj" title="${escHtml(r.subject)}">${escHtml(r.subject)}</span>
+      </div>
+      <span class="git-commit-author">${escHtml(r.author)}</span>
+      <span class="git-commit-time">${escHtml(r.relTime)}</span>
+      <span class="git-commit-sha">${escHtml(r.shortHash)}</span>
+    </div>
+  `).join("");
+}
+
+async function openFileDiff(filePath, staged, untracked) {
+  gitState.selectedFile = { path: filePath, staged };
+  gitState.selectedCommit = null;
+  if (gitState.overview) renderGitOverview(gitState.overview);
+  if (gitState.graph) renderGitGraph(gitState.graph);
+  const res = await rpc("git.diff", { repoTarget: gitState.repoTarget, filePath, staged, untracked });
+  $("gitInspectorTitle").textContent = `${staged ? "[已暂存] " : untracked ? "[新文件] " : "[未暂存] "}${filePath}`;
+  $("gitInspectorMeta").textContent = `${gitState.repoTarget === "host" ? "上位机" : "固件"} · 工作区 Diff`;
+  $("gitInspectorFiles").classList.add("hidden");
+  $("gitInspectorFiles").innerHTML = "";
+  $("gitDiffView").innerHTML = renderDiffHtml(res.diff);
+}
+
+async function openCommitDetail(hash) {
+  gitState.selectedCommit = hash;
+  gitState.selectedFile = null;
+  if (gitState.overview) renderGitOverview(gitState.overview);
+  if (gitState.graph) renderGitGraph(gitState.graph);
+  const det = await rpc("git.commitDetail", { repoTarget: gitState.repoTarget, hash });
+  $("gitInspectorTitle").textContent = `Commit ${det.shortHash} · ${det.author}`;
+  $("gitInspectorMeta").textContent = `${det.date}${det.refs ? ` · ${det.refs}` : ""}`;
+  $("gitInspectorFiles").classList.remove("hidden");
+  $("gitInspectorFiles").innerHTML = (det.files || []).map((f) =>
+    `<span class="pill pill-dim">${escHtml(f.file)} <strong class="text-green">+${f.add}</strong> <strong class="text-red">-${f.del}</strong></span>`
+  ).join("");
+  const hdr = `<span class="diff-hdr">${escHtml(det.fullMessage)}\n${"-".repeat(60)}\n</span>`;
+  $("gitDiffView").innerHTML = hdr + renderDiffHtml(det.patch || "(空提交)");
+}
+
+// GitHub Auth Handlers
+$("btnGitOpenPatPage").onclick = () => rpc("github.openExternal", {
+  url: "https://github.com/settings/tokens/new?scopes=repo,read:user&description=JellyfishTuner",
+}).catch(toastError);
+
+$("btnGitOpenRepo").onclick = () => rpc("github.openExternal", {
+  url: $("btnGitOpenRepo").dataset.url || "https://github.com",
+}).catch(toastError);
+
+$("btnGitLoginPat").onclick = () => withBusy($("btnGitLoginPat"), "⏳ 验证中...", "验证 GitHub PAT 登录", async () => {
+  const token = $("inpGitPat").value.trim();
+  const remember = $("chkGitRemember").checked;
+  const auth = await rpc("github.loginToken", { token, remember });
+  $("inpGitPat").value = "";
+  renderGitAuthGate(auth);
+  await refreshGitWorkbench(true);
+  showToast("GitHub 登录成功", `欢迎 @${auth.user.login}`, "ok");
+});
+
+$("btnGitLoginBrowser").onclick = () => withBusy($("btnGitLoginBrowser"), "⏳ 等待浏览器授权...", "通过 GitHub 浏览器 OAuth 登录", async () => {
+  const remember = $("chkGitRemember").checked;
+  const auth = await rpc("github.loginGcm", { browser: true, remember });
+  renderGitAuthGate(auth);
+  await refreshGitWorkbench(true);
+  showToast("GitHub OAuth 登录成功", `@${auth.user.login}`, "ok");
+});
+
+$("btnGitLoginGcm").onclick = () => withBusy($("btnGitLoginGcm"), "⏳ 授权中...", "使用 Git Credential Manager 登录", async () => {
+  const remember = $("chkGitRemember").checked;
+  const auth = await rpc("github.loginGcm", { browser: false, remember });
+  renderGitAuthGate(auth);
+  await refreshGitWorkbench(true);
+  showToast("GitHub 登录成功", `@${auth.user.login}`, "ok");
+});
+
+$("btnGitLogout").onclick = () => withBusy($("btnGitLogout"), "⏳ 退出中...", "退出 GitHub 登录", async () => {
+  const auth = await rpc("github.logout", { eraseSystemGcm: false });
+  gitState.overview = null;
+  gitState.graph = null;
+  renderGitAuthGate(auth);
+  showToast("已退出 GitHub 登录", "仓库与 Git 视图已锁定", "info");
+});
+
+// Source Control & Dual-Repo Handlers
+$("btnTargetFirmware").onclick = () => {
+  setRepoTarget("firmware");
+  refreshGitWorkbench(false).catch(toastError);
+};
+$("btnTargetHost").onclick = () => {
+  setRepoTarget("host");
+  refreshGitWorkbench(false).catch(toastError);
+};
+
+$("btnHostCheckUpdate").onclick = () => withBusy($("btnHostCheckUpdate"), "⏳ 检查中...", "检查 Host_Win 远端更新", async () => {
+  const u = await refreshHostUpdateBadge(false);
+  if (u && u.remoteExists && u.behind === 0) {
+    showToast("当前上位机已是最新 Host_Win 版本", `当前提交: ${u.headHash}`, "ok", 2800);
+  } else if (u && !u.remoteExists) {
+    showToast("远端尚无 Host_Win 分支", "请先切到【上位机仓库 (Host_Win)】点击 Push 推送首版", "warn", 4000);
+  }
+});
+
+$("btnHostPullUpdate").onclick = () => withBusy($("btnHostPullUpdate"), "⏳ 更新重启中...", "下拉 Host_Win 并自动更新上位机", async () => {
+  const res = await rpc("host.pullAndRestart", { autoStash: Boolean($("chkHostAutoStash")?.checked) });
+  if (!res.updated) {
+    showToast("无需更新", res.message, "ok", 2800);
+    await refreshHostUpdateBadge(true);
+    return;
+  }
+  appendLog(`[Host_Win] 更新成功 (${res.prevHead} -> ${res.afterHead}): ${res.changedFiles.join(", ")}`);
+  showToast("上位机已更新，正在重启加载...", `${res.prevHead} → ${res.afterHead}${res.needsExeRebuild ? "（含重编 .exe）" : ""}`, "ok", 6000);
+});
+
+$("btnGitRefreshAll").onclick = () => withBusy($("btnGitRefreshAll"), "⏳", "刷新 Git 与 GitHub 仓库信息", async () => {
+  await refreshGitWorkbench(true);
+  await refreshHostUpdateBadge(true);
+  showToast("仓库状态已刷新", "", "ok", 1800);
+});
+
+$("btnGitStageAll").onclick = () => withBusy($("btnGitStageAll"), "⏳", "暂存全部更改", async () => {
+  await rpc("git.stage", { repoTarget: gitState.repoTarget, all: true });
+  await refreshGitWorkbench(false);
+});
+$("btnGitUnstageAll").onclick = () => withBusy($("btnGitUnstageAll"), "⏳", "取消全部暂存", async () => {
+  await rpc("git.unstage", { repoTarget: gitState.repoTarget, all: true });
+  await refreshGitWorkbench(false);
+});
+
+async function runCommit(stageAll) {
+  const message = $("inpGitCommitMsg").value.trim();
+  const amend = $("chkGitAmend").checked;
+  await rpc("git.commit", { repoTarget: gitState.repoTarget, message, stageAll, amend });
+  $("inpGitCommitMsg").value = "";
+  $("chkGitAmend").checked = false;
+  await refreshGitWorkbench(false);
+  showToast("Commit 提交成功", `[${gitState.repoTarget === "host" ? "Host_Win" : gitState.overview?.branch}] ${message.slice(0, 50)}`, "ok");
+}
+$("btnGitCommit").onclick = () => withBusy($("btnGitCommit"), "⏳ 提交中...", "Git Commit (已暂存)", () => runCommit(false));
+$("btnGitCommitAll").onclick = () => withBusy($("btnGitCommitAll"), "⏳ 暂存并提交...", "Git Add All + Commit", () => runCommit(true));
+$("inpGitCommitMsg").addEventListener("keydown", (e) => {
+  if (e.ctrlKey && e.key === "Enter") {
+    e.preventDefault();
+    $("btnGitCommit").click();
+  }
+});
+
+$("btnGitFetch").onclick = () => withBusy($("btnGitFetch"), "⏳ Fetching...", "Git Fetch origin", async () => {
+  const r = await rpc("git.fetch", { repoTarget: gitState.repoTarget, remote: "origin", prune: true });
+  await refreshGitWorkbench(true);
+  showToast("Fetch 完成", r.output, "ok", 2600);
+});
+$("btnGitPull").onclick = () => withBusy($("btnGitPull"), "⏳ Pulling...", "Git Pull 拉取更新", async () => {
+  const r = await rpc("git.pull", { repoTarget: gitState.repoTarget });
+  await refreshGitWorkbench(true);
+  showToast("Pull 完成", r.output, "ok", 3000);
+});
+$("btnGitPush").onclick = () => withBusy($("btnGitPush"), "⏳ Pushing...", "Git Push 推送到 GitHub", async () => {
+  const needUpstream = !gitState.overview?.upstream;
+  const branch = gitState.overview?.branch;
+  const r = await rpc("git.push", { repoTarget: gitState.repoTarget, remote: "origin", branch, setUpstream: needUpstream });
+  await refreshGitWorkbench(true);
+  await refreshHostUpdateBadge(true);
+  showToast("Push 成功", r.output || `${branch} 已推送至 origin`, "ok", 3500);
+});
+$("btnGitCheckout").onclick = () => withBusy($("btnGitCheckout"), "⏳ 切换中...", "切换 Git 分支", async () => {
+  let br = $("selGitBranch").value;
+  if (br.startsWith("origin/")) br = br.slice(7);
+  await rpc("git.checkout", { repoTarget: gitState.repoTarget, branch: br, create: false });
+  await refreshGitWorkbench(true);
+  showToast("已切换分支", br, "ok");
+});
+$("btnGitCreateBranch").onclick = () => withBusy($("btnGitCreateBranch"), "⏳ 创建中...", "创建并切换新分支", async () => {
+  const br = $("inpGitNewBranch").value.trim();
+  await rpc("git.checkout", { repoTarget: gitState.repoTarget, branch: br, create: true });
+  $("inpGitNewBranch").value = "";
+  await refreshGitWorkbench(false);
+  showToast("新分支已创建并切换", br, "ok");
+});
+$("btnGitStash").onclick = () => withBusy($("btnGitStash"), "⏳", "Git Stash 暂存工作区", async () => {
+  await rpc("git.stash", { repoTarget: gitState.repoTarget, action: "push" });
+  await refreshGitWorkbench(false);
+  showToast("工作区已放入 Stash", "", "ok", 2200);
+});
+$("btnGitStashPop").onclick = () => withBusy($("btnGitStashPop"), "⏳", "Git Stash Pop", async () => {
+  await rpc("git.stash", { repoTarget: gitState.repoTarget, action: "pop", index: 0 });
+  await refreshGitWorkbench(false);
+  showToast("Stash 已恢复", "", "ok", 2200);
+});
+
+$("chkGitAllBranches").onchange = () => refreshGitWorkbench(false).catch(toastError);
+$("inpGitSearch").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") refreshGitWorkbench(false).catch(toastError);
+});
+
+// Event delegation for SCM file rows, stage/unstage/discard, stash, and GitLens graph rows
+$("tab-git").addEventListener("click", async (e) => {
+  const repoTarget = gitState.repoTarget;
+  const stageBtn = e.target.closest("[data-stage]");
+  if (stageBtn) {
+    e.stopPropagation();
+    return rpc("git.stage", { repoTarget, files: [stageBtn.dataset.stage] }).then(() => refreshGitWorkbench(false)).catch(toastError);
+  }
+  const unstageBtn = e.target.closest("[data-unstage]");
+  if (unstageBtn) {
+    e.stopPropagation();
+    return rpc("git.unstage", { repoTarget, files: [unstageBtn.dataset.unstage] }).then(() => refreshGitWorkbench(false)).catch(toastError);
+  }
+  const discardBtn = e.target.closest("[data-discard]");
+  if (discardBtn) {
+    e.stopPropagation();
+    const fp = discardBtn.dataset.discard;
+    if (!window.confirm(`确定放弃文件 ${fp} 的本地修改吗？此操作不可撤回。`)) return;
+    return rpc("git.discard", { repoTarget, filePath: fp, untracked: discardBtn.dataset.untracked === "1" })
+      .then(() => refreshGitWorkbench(false))
+      .catch(toastError);
+  }
+  const stashBtn = e.target.closest("[data-stash-act]");
+  if (stashBtn) {
+    e.stopPropagation();
+    return rpc("git.stash", { repoTarget, action: stashBtn.dataset.stashAct, index: Number(stashBtn.dataset.stashIdx) })
+      .then(() => refreshGitWorkbench(false))
+      .catch(toastError);
+  }
+  const fileRow = e.target.closest("[data-git-file]");
+  if (fileRow) {
+    return openFileDiff(
+      fileRow.dataset.gitFile,
+      fileRow.dataset.staged === "1",
+      fileRow.dataset.untracked === "1"
+    ).catch(toastError);
+  }
+  const commitRow = e.target.closest("[data-commit-hash]");
+  if (commitRow) {
+    return openCommitDetail(commitRow.dataset.commitHash).catch(toastError);
+  }
+});
+
+// Hook tab click on nav button to refresh git status cleanly when opening Git tab
+document.querySelector('.nav-item[data-tab="git"]')?.addEventListener("click", () => {
+  refreshGitAuth().catch(toastError);
+});
+
+// ==================== SSE Event Stream ====================
+function startEvents() {
+  const es = new EventSource("/api/events");
+  es.addEventListener("open", async () => {
+    try { renderStatus(await rpc("status.get")); } catch {}
+  });
+  es.addEventListener("status", (ev) => renderStatus(JSON.parse(ev.data)));
+  es.addEventListener("telemetry", (ev) => renderTelemetry(JSON.parse(ev.data)));
+  es.addEventListener("log", (ev) => {
+    const d = JSON.parse(ev.data);
+    appendLog(d.text, d.level);
+  });
+  es.addEventListener("build_line", (ev) => {
+    const d = JSON.parse(ev.data);
+    appendLog(d.line, "info");
+  });
+  es.addEventListener("progress", (ev) => {
+    const d = JSON.parse(ev.data);
+    $("sideProgressBar").style.width = `${Math.round((d.index / Math.max(1, d.total)) * 100)}%`;
+  });
+  es.addEventListener("serial_imu", (ev) => {
+    const d = JSON.parse(ev.data);
+    if (d.euler) {
+      $("imuRoll").textContent = `${d.euler.roll.toFixed(2)}°`;
+      $("imuPitch").textContent = `${d.euler.pitch.toFixed(2)}°`;
+      $("imuYaw").textContent = `${d.euler.yaw.toFixed(2)}°`;
+    }
+    $("imuFrames").textContent = String(d.frameCount || 0);
+    if (d.config) {
+      $("dmImuCfgDetail").textContent = `模式=${d.config.mode} | 通信=${d.config.comType} | CAN索引=${d.config.canBaudIndex} | SlaveID=0x${d.config.slaveId.toString(16)} | MasterID=0x${d.config.masterId.toString(16)} | 周期=${d.config.intervalMs}ms`;
+    }
+  });
+  es.addEventListener("serial_ack", (ev) => {
+    const a = JSON.parse(ev.data);
+    appendLog(`[DM-IMU ACK] cmd=0x${a.cmdId.toString(16)} ack=${a.ack} data=${a.hex}`);
+  });
+  es.addEventListener("serial_status", (ev) => {
+    const s = JSON.parse(ev.data);
+    $("btnOpenCom").disabled = s.open;
+    $("btnCloseCom").disabled = !s.open;
+  });
+}
+
+(async function init() {
+  try {
+    renderStatus(await rpc("status.get"));
+    await refreshBackups();
+    await refreshComList();
+    await refreshGitAuth().catch(() => {});
+    startEvents();
+  } catch (e) {
+    appendLog(`初始化异常: ${e.message}`, "error");
+  }
+})();

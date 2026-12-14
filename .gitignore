@@ -1,0 +1,16 @@
+# Runtime & per-machine local data (never overwrite during Host_Win git pull)
+data/
+logs/
+backups/
+exports/
+
+# Compiled Windows binaries (locked while running; built locally via scripts/build_exe.ps1)
+JellyfishTuner.exe
+bin/serial_bridge.exe
+*.pdb
+
+# OS & editor scratch files
+Thumbs.db
+desktop.ini
+*.tmp
+.DS_Store

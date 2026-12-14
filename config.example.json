@@ -1,0 +1,18 @@
+{
+  "workspaceDir": "D:\\Common_Project\\suspension_infantry",
+  "openocdExe": "C:\\Toolchain\\xpack-openocd-0.12.0-7\\bin\\openocd.exe",
+  "armGdbExe": "C:\\Toolchain\\arm-none-eabi-14.3\\bin\\arm-none-eabi-gdb.exe",
+  "armNmExe": "C:\\Toolchain\\arm-none-eabi-14.3\\bin\\arm-none-eabi-nm.exe",
+  "armReadelfExe": "C:\\Toolchain\\arm-none-eabi-14.3\\bin\\arm-none-eabi-readelf.exe",
+  "cmakeExe": "C:\\Toolchain\\Cmake-4.0.1\\cmake-4.0.1-windows-x86_64\\bin\\cmake.exe",
+  "ninjaDir": "C:\\Toolchain\\ninja",
+  "elfPath": "D:\\Common_Project\\suspension_infantry\\build\\Debug\\basic_framework.elf.elf",
+  "desktopTools": {
+    "dmTool": "C:\\Users\\asus\\Desktop\\DMTool-2.2.4.0.exe",
+    "dmToolLegacy": "C:\\Users\\asus\\Desktop\\DMTool v2.1.5.3.exe",
+    "dmImuUpper": "C:\\Users\\asus\\Desktop\\dm-imu-upper.exe"
+  },
+  "swDefaultDir": "E:\\sim_component\\果冻哨_LAPTOP-D50HCEOM_12月-08-011803-2026_Conflict",
+  "activeCar": "SENTRY",
+  "activeBoard": "CHASSIS"
+}

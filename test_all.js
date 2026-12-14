@@ -1,0 +1,279 @@
+// Automated offline verification suite for Jellyfish Tuner (zero hardware required).
+"use strict";
+
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+const { execFileSync, spawnSync } = require("child_process");
+
+const ROOT = __dirname;
+const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "data/config.json"), "utf8"));
+const elf = require("./backend/elf_inspector");
+const cm = require("./backend/config_manager");
+const dm = require("./backend/dm_imu_protocol");
+const oc = require("./backend/openocd_client");
+const cal = require("./backend/calibrator");
+const gm = require("./backend/github_manager");
+const { createServer } = require("./backend/server");
+const http = require("http");
+
+async function main() {
+  console.log("=== 1. JS Syntax Check ===");
+  for (const rel of [
+    "backend/elf_inspector.js",
+    "backend/openocd_client.js",
+    "backend/dm_imu_protocol.js",
+    "backend/config_manager.js",
+    "backend/calibrator.js",
+    "backend/github_manager.js",
+    "backend/git_cred_helper.js",
+    "backend/server.js",
+    "frontend/app.js",
+  ]) {
+    execFileSync(process.execPath, ["-c", path.join(ROOT, rel)]);
+    console.log("  OK syntax:", rel);
+  }
+
+  console.log("=== 2. Pure Math & Protocol Unit Tests ===");
+  // Cosine fit with +/-0.18 Nm Coulomb hysteresis
+  const pts = [];
+  const trueKg = 1.65, trueCg = 14.5, trueOff = 0.08, trueSign = -1;
+  for (let th = -28; th <= 6; th += 2) {
+    const base = trueOff + trueSign * trueKg * Math.cos(((th + trueCg) * Math.PI) / 180);
+    pts.push({ targetDeg: th, dir: "up", thetaDeg: th, torqueNm: base + 0.18 });
+    pts.push({ targetDeg: th, dir: "dn", thetaDeg: th, torqueNm: base - 0.18 });
+  }
+  const fit = cal.fitCosineModel(pts, -1);
+  assert(Math.abs(fit.k_g - trueKg) < 1e-4, `k_g mismatch: ${fit.k_g}`);
+  assert(Math.abs(fit.cg_deg - trueCg) < 1e-3, `cg_deg mismatch: ${fit.cg_deg}`);
+  assert(Math.abs(fit.offset - trueOff) < 1e-4, `offset mismatch: ${fit.offset}`);
+  assert(fit.r2 > 0.99999, `R2 too low: ${fit.r2}`);
+  assert(Math.abs(fit.meanHystNm - 0.18) < 1e-4, `hyst mismatch: ${fit.meanHystNm}`);
+  console.log(`  OK fitCosineModel: k_g=${fit.k_g.toFixed(4)}, cg=${fit.cg_deg.toFixed(2)}, off=${fit.offset.toFixed(4)}, hyst=±${fit.meanHystNm.toFixed(3)}`);
+
+  // LEG_TABLE & TAU_ARM math
+  const sentryCfg = cm.readAllConfig(cfg.workspaceDir, "SENTRY");
+  assert.strictEqual(sentryCfg.legTable.length, 25);
+  assert.strictEqual(sentryCfg.tauArmTable.length, 4);
+  assert.strictEqual(sentryCfg.legCalib.length, 4);
+  const g0 = cal.interpLegGeo(sentryCfg.legTable, -0.5);
+  assert(g0.ell > 0.05 && g0.height > 0.06 && g0.height < 0.16);
+  const recs = [];
+  for (let k = 0; k < 8; k++) {
+    const z = 0.065 + k * 0.012;
+    const node = sentryCfg.legTable[Math.min(24, Math.floor((k / 7) * 24))];
+    for (const [dir, dh] of [["up", 0.15], ["dn", -0.15]]) {
+      const geo = cal.interpLegGeo(sentryCfg.legTable, node.hip);
+      const nNom = (sentryCfg.defines.LEG_MASS * 9.81) / 4;
+      const trueArm = 0.72 + 0.1 * Math.sin(node.hip);
+      const tauMeas = nNom * geo.ell + trueArm + dh;
+      const legs = cal.computeTauArmSample({
+        q: [node.hip, node.hip, node.hip, node.hip],
+        qStar: [node.hip, node.hip, node.hip, node.hip],
+        tau: [tauMeas, tauMeas, tauMeas, tauMeas],
+        fAtt: [0, 0, 0, 0],
+        kv: 120,
+        legMass: sentryCfg.defines.LEG_MASS,
+        legTable: sentryCfg.legTable,
+      });
+      recs.push({ targetZ: z, dir, legs });
+    }
+  }
+  const builtTau = cal.buildTauArmTables(recs, sentryCfg.legTable);
+  assert.strictEqual(builtTau.tables.length, 4);
+  assert.strictEqual(builtTau.tables[0].length, 25);
+  assert(Math.abs(builtTau.tables[0][0] - 0.72) < 0.02, `TAU_ARM[0][0] mismatch: ${builtTau.tables[0][0]}`);
+  console.log(`  OK buildTauArmTables: 4x25 table hyst max=${builtTau.diagnostics[0].maxHystNm.toFixed(3)} Nm`);
+
+  // LEG_CALIB zero calculation
+  const calibOut = cal.computeLegCalibFromAngles([12.5, -8.3, 4.1, -15.2], sentryCfg.legCalib, 0);
+  assert.strictEqual(calibOut[0].newZeroDeg, 12.5);
+  console.log("  OK computeLegCalibFromAngles");
+
+  // DM-IMU protocol roundtrip
+  const cmdPkt = dm.buildCommand(dm.DM_CMD.CAN_BAUD, Buffer.from([0x00]));
+  assert.strictEqual(cmdPkt[0], 0xa5);
+  assert.strictEqual(cmdPkt[cmdPkt.length - 1], 0x5a);
+  const stFrame = Buffer.alloc(19);
+  stFrame[0] = 0x55; stFrame[1] = 0xaa; stFrame[2] = 0x01; stFrame[3] = 0x03;
+  stFrame.writeFloatLE(1.25, 4); stFrame.writeFloatLE(-6.5, 8); stFrame.writeFloatLE(42.0, 12);
+  stFrame.writeUInt16LE(dm.crc16CcittFalse(stFrame.subarray(0, 16)), 16);
+  stFrame[18] = 0x0a;
+  const parsedSt = dm.parseStreamFrames(stFrame);
+  assert.strictEqual(parsedSt.frames.length, 1);
+  assert(Math.abs(parsedSt.frames[0].pitch - (-6.5)) < 1e-4);
+  console.log("  OK dm_imu_protocol CRC & stream parse");
+
+  // Motor snapshot builder (GIMBAL & CHASSIS + fault/stall flags)
+  const chMotors = cal.buildMotorsSnapshot(
+    {
+      "hip0.state": 1, "hip0.daemon_temp": 10, "hip0.total_deg": 60.8, "s_in.q[0]": -1.077, "s_out.q_star[0]": -1.161,
+      "driven2.ecd": 4128, "driven2.speed": 0, "driven2.real_current": -1965, "driven2.set": -1996, "driven2.stop_flag": 1, "driven2.daemon_temp": 10,
+      "driven0.ecd": 7297, "driven0.speed": -13, "driven0.real_current": -1964, "driven0.set": -1997, "driven0.stop_flag": 1, "driven0.daemon_temp": 0,
+    },
+    { driven2: { bus: "CAN1", txId: 3, rxId: 0x203, reloadCount: 10 }, hip0: { bus: "CAN1", txId: 1, rxId: 0x11, reloadCount: 10 } },
+    { hip: [0x2000a548, 0, 0, 0], driven: [0x20009ab8, 0, 0x2000a000, 0] },
+    "CHASSIS"
+  );
+  assert.strictEqual(chMotors.hips.length, 4);
+  assert.strictEqual(chMotors.wheels.length, 4);
+  assert.strictEqual(chMotors.hips[0].online, true);
+  assert.strictEqual(chMotors.wheels[2].stalled, true);
+  assert.strictEqual(chMotors.wheels[0].online, false);
+
+  // SWD power-loss auto-disconnect behavior (offline mock)
+  const tmpCfg = path.join(ROOT, "data/config.json");
+  const eng = new cal.TunerEngine(tmpCfg);
+  eng.pollErrorDisconnectThreshold = 3;
+  eng.elfInfo = { symbols: { g_fw_identity: { addr: 0x20000100, type: "u32" } }, offsets: {} };
+  eng.connected = true;
+  eng.linkHealth = { state: "ok", errStreak: 0, lastOkAt: Date.now(), lastError: null };
+  eng.lastTelemetry = { ts: Date.now(), board: "CHASSIS", raw: {} };
+  let sessionDisconnects = 0;
+  eng.session = {
+    readMany: async () => { throw new Error("read_memory 异常 (2000016c x 120): failed to read memory"); },
+    disconnect: async () => { sessionDisconnects++; },
+  };
+  eng.startPolling(10);
+  for (let i = 0; i < 40 && eng.connected; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.strictEqual(eng.connected, false, "Expected auto-disconnect after continuous SWD read failures");
+  assert.strictEqual(eng.lastTelemetry, null, "Expected stale telemetry cleared on auto-disconnect");
+  assert(eng.disconnectReason && eng.disconnectReason.includes("断电"), `Unexpected disconnectReason: ${eng.disconnectReason}`);
+  assert.strictEqual(sessionDisconnects, 1);
+  console.log("  OK buildMotorsSnapshot + SWD power-loss auto-disconnect");
+
+  // GitHub remote parsing, GitLens graph lane layout, and fail-closed auth gate
+  assert.strictEqual(gm.parseGithubRepoFromUrl("https://github.com/CwaysY/Jellyfish.git")?.fullName, "CwaysY/Jellyfish");
+  assert.strictEqual(gm.parseGithubRepoFromUrl("git@github.com:CwaysY/Jellyfish.git")?.fullName, "CwaysY/Jellyfish");
+  const layout = gm.computeCommitGraphLayout([
+    { hash: "c5", parents: ["c4", "c3"], refs: [{ kind: "head", label: "HEAD -> chassis" }], subject: "merge nav" },
+    { hash: "c3", parents: ["c2"], refs: [{ kind: "remote", label: "origin/nav" }], subject: "nav commit" },
+    { hash: "c4", parents: ["c2"], refs: [], subject: "chassis commit" },
+    { hash: "c2", parents: ["c1"], refs: [], subject: "base commit" },
+    { hash: "c1", parents: [], refs: [], subject: "init" },
+  ]);
+  assert.strictEqual(layout.rows.length, 5);
+  assert(layout.maxCols >= 2, `Expected >=2 lanes for branch+merge, got ${layout.maxCols}`);
+  assert(layout.rows[0].bottomEdges.length >= 2, "Merge commit must draw >=2 parent edges");
+  const mgr = new gm.GitHubGitManager(() => cfg.workspaceDir, () => ROOT);
+  const prev = await mgr.getPreviewInfo();
+  assert.strictEqual(prev.githubRepoFullName, "CwaysY/Jellyfish");
+  assert.strictEqual(prev.hostBranch, "Host_Win");
+  assert.strictEqual(prev.hostGitReady, true);
+  // Decoupling guardrails check (logged-in state mocked only inside local unit test)
+  mgr.session = { loggedIn: true, user: { login: "unit-test" }, token: "dummy" };
+  let blockFwToHost = false;
+  try { await mgr.checkout({ repoTarget: "firmware", branch: "Host_Win" }); } catch { blockFwToHost = true; }
+  assert(blockFwToHost, "Expected firmware repo to block switching to Host_Win");
+  let blockHostToChassis = false;
+  try { await mgr.checkout({ repoTarget: "host", branch: "chassis" }); } catch { blockHostToChassis = true; }
+  assert(blockHostToChassis, "Expected host repo to block switching to chassis");
+  mgr.session = { loggedIn: false, user: null, token: null };
+  let authBlocked = false;
+  try { await mgr.getOverview(); } catch { authBlocked = true; }
+  assert(authBlocked, "Expected getOverview() to block when GitHub is not logged in");
+  let graphBlocked = false;
+  try { await mgr.getCommitGraph(); } catch { graphBlocked = true; }
+  assert(graphBlocked, "Expected getCommitGraph() to block when GitHub is not logged in");
+  console.log(`  OK github_manager (repo=${prev.githubRepoFullName}, Host_Win decoupled guardrails, fail-closed auth)`);
+
+  // HTTP Server + UI static + RPC fail-closed check
+  const ctx = createServer({ engine: eng });
+  await new Promise((r) => ctx.server.listen(0, "127.0.0.1", r));
+  const port = ctx.server.address().port;
+  const html = await new Promise((resolve, reject) => {
+    http.get(`http://127.0.0.1:${port}/`, (res) => {
+      let b = ""; res.on("data", (c) => { b += c; }); res.on("end", () => resolve(b));
+    }).on("error", reject);
+  });
+  assert(
+    html.includes("motorStatusCard") &&
+    html.includes("tab-git") &&
+    html.includes("gitGraphBody") &&
+    html.includes("scopeChannelGroups") &&
+    html.includes("chkScopeNormalize") &&
+    html.includes("btnTargetHost") &&
+    html.includes("btnHostPullUpdate"),
+    "Frontend HTML missing new sections"
+  );
+  await ctx.dispose();
+  console.log("  OK HTTP UI + RPC server smoke check");
+
+  console.log("=== 3. Config Guardrails, Patch & Rollback ===");
+  let blocked = false;
+  try { cm.applyPatch(cfg.workspaceDir, "SENTRY", { defines: { GIMBAL_PITCH_MAX_TORQUE_NM: 9.0 } }, { dryRun: true }); } catch { blocked = true; }
+  assert(blocked, "Expected pitch torque > 7.0 guardrail to reject");
+  const preTestBackups = new Set(cm.listBackups().map((b) => b.id));
+  const rpOrig = fs.readFileSync(path.join(cfg.workspaceDir, "application/robot_param.h"), "utf8");
+  const pRes = cm.applyPatch(cfg.workspaceDir, "SENTRY", { defines: { KV_DEFAULT: 912.5 } });
+  const bks = cm.listBackups();
+  assert(bks.length > 0);
+  cm.rollbackBackup(bks[0].id);
+  const rpRestored = fs.readFileSync(path.join(cfg.workspaceDir, "application/robot_param.h"), "utf8");
+  assert.strictEqual(rpRestored, rpOrig, "Rollback did not restore byte-identical robot_param.h");
+  console.log("  OK config guardrails + backup + byte-identical rollback");
+
+  console.log("=== 4. Hardware CLI / Native Tool Checks ===");
+  const ocVer = execFileSync(cfg.openocdExe, ["--version"], { encoding: "utf8" });
+  console.log("  OpenOCD:", ocVer.split(/\r?\n/)[0]);
+  const probes = oc.listProbes();
+  console.log("  Probes connected right now:", probes.length, probes.map((p) => p.name));
+  const sb = spawnSync(path.join(ROOT, "bin/serial_bridge.exe"), [], {
+    input: JSON.stringify({ id: 1, cmd: "list" }) + "\n",
+    encoding: "utf8",
+    timeout: 6000,
+  });
+  const sbJson = JSON.parse(sb.stdout.trim().split(/\r?\n/)[0]);
+  assert(sbJson.ok, "serial_bridge list failed");
+  console.log("  serial_bridge COM ports:", sbJson.result.map((p) => `${p.port}(${p.description})`));
+
+  console.log("=== 5. Both GIMBAL & CHASSIS ELF Build + DWARF Inspection ===");
+  const rpPath = path.join(cfg.workspaceDir, "application/robot_param.h");
+  const rpBeforeBuild = fs.readFileSync(rpPath, "utf8");
+  const hadChassisActive = /^\s*#define\s+SENTRY_CHASSIS_BOARD\b/m.test(rpBeforeBuild);
+  try {
+    // Verify GIMBAL ELF
+    cm.applyPatch(cfg.workspaceDir, "SENTRY", { activeBoard: "SENTRY_GIMBAL_BOARD" });
+    await cm.runCmakeBuild(cfg.workspaceDir, cfg.cmakeExe);
+    const gmElf = elf.inspectElf(cfg.elfPath, cfg);
+    assert.strictEqual(gmElf.fwIdentity.boardName, "GIMBAL");
+    const missingGm = ["g_gimbal_tuner_estop", "yaw_motor", "pitch_motor", "friction_l", "friction_r", "loader", "hcan1", "hcan2"].filter((k) => !gmElf.symbols[k]);
+    const missingOff = ["DM_T_MOS", "DM_STOP_FLAG", "DM_COMM_DAEMON", "DJI_ECD", "DJI_SPEED", "DJI_CURRENT", "DJI_DAEMON", "DAEMON_TEMP", "CAN_HANDLE", "CAN_TX_ID", "CAN_RX_ID"].filter((k) => gmElf.offsets[k] === undefined);
+    assert.strictEqual(missingGm.length, 0, `Missing Gimbal DWARF symbols: ${missingGm}`);
+    assert.strictEqual(missingOff.length, 0, `Missing struct offsets: ${missingOff}`);
+    console.log(`  GIMBAL ELF: syms=${Object.keys(gmElf.symbols).length}, offsets=${Object.keys(gmElf.offsets).length}`);
+
+    // Verify CHASSIS ELF
+    cm.applyPatch(cfg.workspaceDir, "SENTRY", { activeBoard: "SENTRY_CHASSIS_BOARD" });
+    await cm.runCmakeBuild(cfg.workspaceDir, cfg.cmakeExe);
+    const chElf = elf.inspectElf(cfg.elfPath, cfg);
+    assert.strictEqual(chElf.fwIdentity.boardName, "CHASSIS");
+    const missingCh = [
+      "g_chassis_tuner_estop", "g_chassis_calib_cmd", "s_Kv", "s_state", "s_z_t", "LEG_CALIB[0].zero_deg",
+      "s_in.q[0]", "s_out.q_star[0]", "s_out.dbg.f_att[0]", "Chassis_IMU_data",
+      "hip[0]", "hip[3]", "driven[0]", "driven[3]", "hcan1", "hcan2",
+    ].filter((k) => !chElf.symbols[k]);
+    console.log(`  CHASSIS ELF: syms=${Object.keys(chElf.symbols).length}, missingCritical=${JSON.stringify(missingCh)}, INS_PITCH_off=${chElf.offsets.INS_PITCH}`);
+    assert.strictEqual(missingCh.length, 0, `Missing Chassis DWARF symbols: ${missingCh}`);
+  } finally {
+    fs.writeFileSync(rpPath, rpBeforeBuild, "utf8");
+    await cm.runCmakeBuild(cfg.workspaceDir, cfg.cmakeExe);
+    const restoredId = elf.inspectElf(cfg.elfPath, cfg).fwIdentity;
+    assert.strictEqual(restoredId.boardName, hadChassisActive ? "CHASSIS" : "GIMBAL");
+    console.log(`  Restored & rebuilt active ELF: ${restoredId.carName}/${restoredId.boardName} @ ${restoredId.time}`);
+  }
+
+  // Clean synthetic backups created by this test run
+  for (const b of cm.listBackups()) {
+    if (!preTestBackups.has(b.id)) {
+      fs.rmSync(path.join(ROOT, "backups", b.id), { recursive: true, force: true });
+    }
+  }
+
+  console.log("\nALL OFFLINE VERIFICATION CHECKS PASSED!");
+}
+
+main().catch((e) => {
+  console.error("TEST FAILED:", e);
+  process.exit(1);
+});
