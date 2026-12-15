@@ -1,10 +1,10 @@
 # Jellyfish Tuner (`D:\Jellyfish_Tuner`)
 
-> **开源仓库**：水母上位机已独立开源至 GitHub：<https://github.com/CwaysY/Jellyfish_Tuner>（`Host_Win` 分支）。欢迎机械、硬件和电控同学下载使用。
+> **开源仓库**：欢迎机械和硬件同学下载使用。
 
-面向 `suspension_infantry`（哨兵 `SENTRY` / 1步兵 `FIRST` / 8步兵 `EIGHTH`）的桌面调参与标定上位机，双击根目录 [`JellyfishTuner.exe`](file:///D:/Jellyfish_Tuner/JellyfishTuner.exe) 启动。
+面向 `suspension_infantry`（哨兵 `SENTRY` / 1步兵 `FIRST` / 8步兵 `EIGHTH`）的桌面调参与标定上位机。
 
-> **编译与烧录**：`切换宏 + 编译并烧录` 会先切换 `robot_param.h` 板型宏，再自动调用 VS Code STM32Cube 扩展的 `cube-cmake --build build/Debug --`（与 VS Code 内编译同一套命令/产物）编译 `build/Debug/basic_framework.elf.elf`，随后烧录并验签；`烧录 build/Debug 当前 ELF` 则只读取现有 ELF，不编译、不改源码。
+> **编译与烧录（仅使用openOCD观测数据则无需观看）**：`切换宏 + 编译并烧录` 会先切换 `robot_param.h` 板型宏，再自动调用 VS Code STM32Cube 扩展的 `cube-cmake --build build/Debug --`（与 VS Code 内编译同一套命令/产物）编译 `build/Debug/basic_framework.elf.elf`，随后烧录并验签；`烧录 build/Debug 当前 ELF` 则只读取现有 ELF，不编译、不改源码。
 
 ## 目录结构
 - [`JellyfishTuner.exe`](file:///D:/Jellyfish_Tuner/JellyfishTuner.exe): 独立桌面窗口启动器（自动拉起 Node 后端与独立 WebView 窗口，关闭窗口自动回收所有子进程）。
@@ -21,8 +21,9 @@
   ```powershell
   git clone -b Host_Win --single-branch https://github.com/CwaysY/Jellyfish_Tuner.git D:\Jellyfish_Tuner
   ```
-- 双击 [`Start_JellyfishTuner.bat`](file:///D:/Jellyfish_Tuner/Start_JellyfishTuner.bat) 即可自动初始化 `data/config.json` 并用本机 `.NET 4.x csc.exe` 编译 `JellyfishTuner.exe` 与 `bin/serial_bridge.exe` 后启动。
+- 双击`/Jellyfish_Tuner/Start_JellyfishTuner.bat` 即可自动初始化 `data/config.json` 并用本机 `.NET 4.x csc.exe` 编译 `JellyfishTuner.exe` 与 `bin/serial_bridge.exe` 后启动。
 - 已安装环境下，可在上位机【GitHub / 源码管理】页点击 **【⬇ 下拉 Host_Win 并自动重启上位机】**，后台将自动从 GitHub 主仓库 `git pull` 并在必要时重编 `.exe` 后重启上位机。
+- 欢迎提交PR。
 
 ## License
 本项目采用 [MIT License](https://github.com/CwaysY/Jellyfish_Tuner/blob/Host_Win/LICENSE) 开源。
