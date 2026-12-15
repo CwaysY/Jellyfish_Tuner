@@ -10,7 +10,7 @@ backups/
 exports/
 
 # Compiled Windows binaries (locked while running; built locally via scripts/build_exe.ps1)
-JellyfishTuner.exe
+/JellyfishTuner.exe
 bin/serial_bridge.exe
 *.pdb
 
