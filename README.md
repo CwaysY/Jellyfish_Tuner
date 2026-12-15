@@ -108,5 +108,34 @@
 - **检查更新提示“尚未初始化”是什么意思**：说明当前上位机目录不是 Git 仓库（通常是 ZIP 解压的）；在线更新按钮无法使用，请重新下载最新 ZIP 或改用 `git clone` 部署，具体见第五节。
 - **调参写回源码**：页面中的参数修改会写入固件源码并自动备份（`backups\`），需要重新编译并烧录后才在板子上生效。
 
+## 七、协作与权限：只允许通过 PR 合并（保护 Host_Win）
+
+仓库已包含 [`.github/CODEOWNERS`](.github/CODEOWNERS)，将所有文件的所有者设为 `@CwaysY`。要真正做到“其他人不能直接 push，必须经仓库所有者同意”，还需要在 GitHub 网页上设置一次分支保护（仓库文件无法代办这一步）：
+
+1. 以仓库所有者身份打开 GitHub 仓库 → **Settings → Branches**（新版界面也可在 **Settings → Rules → Rulesets**）→ 为 `Host_Win` 添加保护规则（Branch protection rule / Ruleset）；
+2. 勾选 **Require a pull request before merging**：
+   - **Required approvals** 设为 `1`；
+   - 勾选 **Dismiss stale pull request approvals when new commits are pushed**；
+   - 勾选 **Require review from Code Owners**（启用上面的 `CODEOWNERS`，必须由 `@CwaysY` 审核通过）；
+3. 建议同时勾选 **Require conversation resolution before merging**，并禁止 force push / 删除分支；勾选 **Do not allow bypassing the above settings** 可防止管理员意外绕过；
+4. Save 保存。
+
+协作者权限建议：
+
+- **最省事、最安全**：不把别人加为 collaborator。仓库是公开的，其他同学可以 **Fork** 仓库 → 在自己的分支修改 → 向 `CwaysY/Jellyfish_Tuner` 的 `Host_Win` 分支提交 Pull Request，只有你本人能审核并合并；
+- 如果确实需要让某些同学直接向上游仓库推送分支，再把他们加为 **Write** 权限（不要给 Admin）。保护生效后他们只能推送自己的分支并开 PR，不能直接 push `Host_Win`；
+- 协作者提交流程：
+  ```powershell
+  git clone -b Host_Win --single-branch https://github.com/CwaysY/Jellyfish_Tuner.git
+  cd Jellyfish_Tuner
+  git checkout -b fix/your-change
+  git add .
+  git commit -m "vX.Y.Z 说明改动"
+  git push origin fix/your-change
+  ```
+  然后在 GitHub 创建 Pull Request 到 `Host_Win`，等待 `@CwaysY` 审核合并。
+
+> 注意：ZIP 下载的用户本来就没有仓库写权限；他们如需贡献只能通过 Fork + PR。分支保护开启后，任何人都不能直接 push `Host_Win`。
+
 ## License
 本项目采用 [MIT License](https://github.com/CwaysY/Jellyfish_Tuner/blob/Host_Win/LICENSE) 开源（固件仓库中的第三方库按其各自许可证执行）。
