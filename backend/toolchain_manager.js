@@ -464,7 +464,7 @@ function inspectToolchain(config = {}, { includeRegistryPath = true, overridePat
   }
 
   const missingBuildTools = tools.filter((t) => !t.found && (t.role === "build" || t.role === "elf"));
-  const missingFlashTools = tools.filter((t) => !t.found && (t.role === "flash" || t.role === "elf"));
+  const missingFlashTools = tools.filter((t) => !t.found && (t.id === "openocd" || t.id === "armGdb" || t.id === "armNm"));
   const missingAllTools = tools.filter((t) => !t.found);
 
   return {
@@ -477,6 +477,7 @@ function inspectToolchain(config = {}, { includeRegistryPath = true, overridePat
     missingFlashIds: missingFlashTools.map((t) => t.id),
     missingAllIds: missingAllTools.map((t) => t.id),
     readyForElf: tools.filter((t) => t.id === "armGdb" || t.id === "armNm").every((t) => t.found),
+    readyForObserve: tools.filter((t) => t.id === "openocd" || t.id === "armGdb" || t.id === "armNm").every((t) => t.found),
     readyForBuild: missingBuildTools.length === 0,
     readyForFlash: missingFlashTools.length === 0,
     readyForAll: missingAllTools.length === 0,

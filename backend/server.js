@@ -50,6 +50,29 @@ function parseCliArgs() {
   return out;
 }
 
+function inspectToolchainWithContext(config, opts = {}) {
+  const insp = toolchainMgr.inspectToolchain(config, opts);
+  const vsTools = configMgr.findVsCodeBuildTools();
+  const byId = new Map((insp.tools || []).map((t) => [t.id, t]));
+  const found = (id) => Boolean(byId.get(id) && byId.get(id).found);
+  insp.vscodeBuild = vsTools ? {
+    found: true,
+    cubeCmakeExe: vsTools.cubeCmakeExe,
+    cubeExe: vsTools.cubeExe,
+  } : { found: false };
+  insp.readyForElf = found("armGdb") && found("armNm");
+  insp.readyForObserve = insp.readyForElf && found("openocd");
+  insp.missingObserveIds = ["openocd", "armGdb", "armNm"].filter((id) => !found(id));
+  insp.readyForFlash = insp.readyForObserve;
+  insp.missingFlashIds = [...insp.missingObserveIds];
+  const buildChainOk = Boolean(vsTools) || found("cmake");
+  insp.missingBuildIds = ["armGdb", "armNm"].filter((id) => !found(id));
+  if (!buildChainOk) insp.missingBuildIds.push("vscodeBuild");
+  insp.readyForBuild = insp.missingBuildIds.length === 0;
+  insp.buildChain = vsTools ? "vscode-cube-cmake" : (found("cmake") ? "cmake-fallback" : "missing");
+  return insp;
+}
+
 class SerialBridgeClient {
   constructor(onEvent) {
     this.proc = null;
@@ -250,7 +273,7 @@ function createServer({ engine, onShutdownRequest = null }) {
       }
 
       case "toolchain.inspect":
-        return toolchainMgr.inspectToolchain(engine.config, { includeRegistryPath: params.includeRegistryPath !== false });
+        return inspectToolchainWithContext(engine.config, { includeRegistryPath: params.includeRegistryPath !== false });
 
       case "toolchain.browseFolder":
         return toolchainMgr.pickFolderDialog(params.initialDir || "");
@@ -261,7 +284,7 @@ function createServer({ engine, onShutdownRequest = null }) {
         for (const [k, v] of Object.entries(scan.found)) {
           if (v) mergedOverrides[k] = v;
         }
-        const inspected = toolchainMgr.inspectToolchain(engine.config, {
+        const inspected = inspectToolchainWithContext(engine.config, {
           includeRegistryPath: true,
           overridePaths: mergedOverrides,
         });
@@ -278,13 +301,13 @@ function createServer({ engine, onShutdownRequest = null }) {
         return {
           ok: true,
           savedPatch: patch,
-          inspected: toolchainMgr.inspectToolchain(engine.config, { includeRegistryPath: true }),
+          inspected: inspectToolchainWithContext(engine.config, { includeRegistryPath: true }),
         };
       }
 
       case "toolchain.addToPath": {
         const res = await toolchainMgr.addDirsToWindowsPath(params.dirs || [], { scope: params.scope || "user" });
-        const inspected = toolchainMgr.inspectToolchain(engine.config, { includeRegistryPath: true });
+        const inspected = inspectToolchainWithContext(engine.config, { includeRegistryPath: true });
         return { ...res, inspected };
       }
 
@@ -323,11 +346,7 @@ function createServer({ engine, onShutdownRequest = null }) {
       }
 
       case "build.run": {
-        const tc = toolchainMgr.inspectToolchain(engine.config, { includeRegistryPath: true });
-        if (!tc.readyForBuild) {
-          const miss = tc.tools.filter((t) => tc.missingBuildIds.includes(t.id)).map((t) => t.exeName).join(", ");
-          throw new Error(`本机缺少编译/ELF 工具链 (${miss})，请先在【工具链检测与配置】中指定本地工具链目录。`);
-        }
+        const tc = inspectToolchainWithContext(engine.config, { includeRegistryPath: true });
         if (tc.configNeedsSync) {
           const syncPatch = toolchainMgr.buildConfigPatchFromToolPaths(tc.effectiveMap);
           if (Object.keys(syncPatch).length > 0) engine.saveConfig(syncPatch);
@@ -339,20 +358,33 @@ function createServer({ engine, onShutdownRequest = null }) {
           tc.effectiveMap.ninja ? path.dirname(tc.effectiveMap.ninja) : engine.config.ninjaDir,
           tc.effectiveMap.armGcc ? path.dirname(tc.effectiveMap.armGcc) : path.dirname(engine.config.armGdbExe || ""),
         ].filter(Boolean);
-        const res = await configMgr.runCmakeBuild(engine.config.workspaceDir, tc.effectiveMap.cmake || engine.config.cmakeExe, (line) => {
-          writeDiskLog(`[build] ${line}`);
-          broadcast("build_line", { line });
-        }, extraDirs);
-        engine.refreshElf();
+        const res = await configMgr.runVsCodeBuild(engine.config.workspaceDir, {
+          fallbackCmakeExe: tc.effectiveMap.cmake || engine.config.cmakeExe,
+          extraToolDirs: extraDirs,
+          onLine: (line) => {
+            writeDiskLog(`[build] ${line}`);
+            broadcast("build_line", { line });
+          },
+        });
+        let elfWarning = null;
+        try {
+          engine.refreshElf();
+        } catch (elfErr) {
+          elfWarning = elfErr.message;
+          writeDiskLog(`[build] WARN ${elfWarning}`);
+          broadcast("build_line", { line: `[WARN] ${elfWarning}` });
+        }
         broadcast("status", engine.getStatus());
-        return { ...res, elfInfo: engine.elfInfo?.fwIdentity || null };
+        return { ...res, elfInfo: engine.elfInfo?.fwIdentity || null, elfWarning };
       }
 
       case "flash.run": {
-        const tc = toolchainMgr.inspectToolchain(engine.config, { includeRegistryPath: true });
+        const tc = inspectToolchainWithContext(engine.config, { includeRegistryPath: true });
         if (!tc.readyForFlash) {
-          const miss = tc.tools.filter((t) => tc.missingFlashIds.includes(t.id)).map((t) => t.exeName).join(", ");
-          throw new Error(`本机缺少烧录/解析工具 (${miss})，请先在【工具链检测与配置】中指定本地工具链目录。`);
+          const byId = new Map(tc.tools.map((t) => [t.id, t]));
+          const miss = tc.missingFlashIds.map((id) => (byId.get(id) && byId.get(id).exeName) || id).join(", ");
+          writeDiskLog(`[flash] WARN 工具链缺少 (${miss})，仍尝试烧录`);
+          broadcast("build_line", { line: `[WARN] 工具链缺少 (${miss})，仍尝试烧录` });
         }
         if (tc.configNeedsSync) {
           const syncPatch = toolchainMgr.buildConfigPatchFromToolPaths(tc.effectiveMap);
@@ -503,7 +535,7 @@ function createServer({ engine, onShutdownRequest = null }) {
         return gitMgr.logout({ eraseSystemGcm: Boolean(params.eraseSystemGcm) });
       case "github.openExternal": {
         const u = String(params.url || "").trim();
-        if (!/^https:\/\/github\.com(\/|$)/i.test(u)) throw new Error("仅允许打开 github.com HTTPS 链接");
+        if (!/^https:\/\/(github|gitee)\.com(\/|$)/i.test(u)) throw new Error("仅允许打开 GitHub / Gitee HTTPS 链接");
         spawn("rundll32.exe", ["url.dll,FileProtocolHandler", u], { detached: true, stdio: "ignore" }).unref();
         return { ok: true };
       }
@@ -614,6 +646,7 @@ function createServer({ engine, onShutdownRequest = null }) {
     dispose: async () => {
       serial.dispose();
       await engine.disconnect().catch(() => {});
+      if (typeof engine.dispose === "function") engine.dispose();
       server.close();
     },
   };

@@ -138,6 +138,7 @@ const STRUCT_OFFSETS = [
   { key: "DM_STATE", type: "DMMotorInstance", field: "measure.state" },
   { key: "DM_LAST_RX_MS", type: "DMMotorInstance", field: "measure.last_rx_ms" },
   { key: "DM_STOP_FLAG", type: "DMMotorInstance", field: "stop_flag" },
+  { key: "DM_MOTOR_TYPE", type: "DMMotorInstance", field: "motor_type" },
   { key: "DM_CAN_INS", type: "DMMotorInstance", field: "motor_can_instace" },
   { key: "DM_COMM_DAEMON", type: "DMMotorInstance", field: "motor_comm_daemon" },
   { key: "DM_ANG_KP", type: "DMMotorInstance", field: "motor_controller.angle_PID.Kp" },
@@ -322,8 +323,8 @@ function inspectElf(elfPath, tools) {
   if (fs.existsSync(cacheFile)) {
     try {
       const cached = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
-      if (cached.sha256 === sha256 && cached.schema === 7) {
-        return cached;
+      if (cached.sha256 === sha256 && cached.schema === 8) {
+        return { ...cached, elfPath, mtimeMs: stat.mtimeMs };
       }
     } catch { /* rebuild cache */ }
   }
@@ -392,7 +393,7 @@ function inspectElf(elfPath, tools) {
   }
 
   const result = {
-    schema: 7,
+    schema: 8,
     elfPath,
     size: stat.size,
     mtimeMs: stat.mtimeMs,

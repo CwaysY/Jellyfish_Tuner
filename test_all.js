@@ -144,6 +144,7 @@ async function main() {
   assert.strictEqual(eng.lastTelemetry, null, "Expected stale telemetry cleared on auto-disconnect");
   assert(eng.disconnectReason && eng.disconnectReason.includes("断电"), `Unexpected disconnectReason: ${eng.disconnectReason}`);
   assert.strictEqual(sessionDisconnects, 1);
+  eng.dispose();
   console.log("  OK buildMotorsSnapshot + SWD power-loss auto-disconnect");
 
   // GitHub remote parsing, GitLens graph lane layout, and fail-closed auth gate
@@ -282,6 +283,14 @@ async function main() {
   for (const k of zhKeys) assert(enKeys.has(k), `i18n missing en key: ${k}`);
   for (const k of enKeys) assert(zhKeys.has(k), `i18n missing zh key: ${k}`);
   assert(zhKeys.size >= 100, `Expected full UI i18n coverage, got ${zhKeys.size} keys`);
+
+  const tcCtx = await ctx.handleRpc("toolchain.inspect", { includeRegistryPath: false });
+  assert(tcCtx && tcCtx.vscodeBuild && typeof tcCtx.vscodeBuild.found === "boolean", "toolchain.inspect must report VS Code STM32Cube build chain availability");
+  assert(Array.isArray(tcCtx.missingObserveIds) && Array.isArray(tcCtx.missingBuildIds), "toolchain.inspect must report operation-specific missing tool ids");
+  assert(typeof tcCtx.readyForObserve === "boolean" && typeof tcCtx.readyForBuild === "boolean", "toolchain.inspect must expose per-operation readiness");
+  assert(Array.isArray(tcCtx.missingFlashIds) && tcCtx.missingFlashIds.every((id) => ["openocd", "armGdb", "armNm"].includes(id)), "flash only needs openocd + armGdb + armNm");
+  assert(typeof tcCtx.buildChain === "string", "toolchain.inspect must report selected build chain");
+  console.log("  OK per-operation toolchain readiness (observe/flash=openocd+armGdb+armNm; build=VS Code cube-cmake fallback cmake+ELF tools)");
   await ctx.dispose();
   console.log("  OK HTTP UI + RPC server smoke check");
 
@@ -313,44 +322,93 @@ async function main() {
   assert(sbJson.ok, "serial_bridge list failed");
   console.log("  serial_bridge COM ports:", sbJson.result.map((p) => `${p.port}(${p.description})`));
 
-  if (!process.argv.includes("--skip-fw-build")) {
-    console.log("=== 5. Both GIMBAL & CHASSIS ELF Build + DWARF Inspection ===");
-    const rpPath = path.join(cfg.workspaceDir, "application/robot_param.h");
-    const rpBeforeBuild = fs.readFileSync(rpPath, "utf8");
-    const hadChassisActive = /^\s*#define\s+SENTRY_CHASSIS_BOARD\b/m.test(rpBeforeBuild);
-    try {
-      // Verify GIMBAL ELF
-      cm.applyPatch(cfg.workspaceDir, "SENTRY", { activeBoard: "SENTRY_GIMBAL_BOARD" });
-      await cm.runCmakeBuild(cfg.workspaceDir, cfg.cmakeExe);
-      const gmElf = elf.inspectElf(cfg.elfPath, cfg);
-      assert.strictEqual(gmElf.fwIdentity.boardName, "GIMBAL");
-      const missingGm = ["g_gimbal_tuner_estop", "yaw_motor", "pitch_motor", "friction_l", "friction_r", "loader", "hcan1", "hcan2"].filter((k) => !gmElf.symbols[k]);
-      const missingOff = ["DM_T_MOS", "DM_STOP_FLAG", "DM_COMM_DAEMON", "DJI_ECD", "DJI_SPEED", "DJI_CURRENT", "DJI_DAEMON", "DAEMON_TEMP", "CAN_HANDLE", "CAN_TX_ID", "CAN_RX_ID"].filter((k) => gmElf.offsets[k] === undefined);
+  // Probe enumeration: native bridge command + composite/driverless/multi-vendor classification
+  const sbProbes = spawnSync(path.join(ROOT, "bin/serial_bridge.exe"), [], {
+    input: JSON.stringify({ id: 2, cmd: "probes" }) + "\n",
+    encoding: "utf8",
+    timeout: 8000,
+  });
+  const sbProbesJson = JSON.parse(String(sbProbes.stdout || "").trim().split(/\r?\n/)[0] || "{}");
+  assert(sbProbesJson.ok && Array.isArray(sbProbesJson.result), "serial_bridge probes command failed (old binary?)");
+  console.log("  serial_bridge PnP devices:", sbProbesJson.result.length);
+
+  const horcoRows = [
+    { name: "Horco CMSIS-DAP v2", description: "Horco CMSIS-DAP v2", pnpId: "USB\\VID_FAED&PID_4870&MI_00\\6&15FA31EA&2&0000", manufacturer: "WinUsb Device", service: "WinUSB", status: "OK", problem: 0, classGuid: "{88bae032-5a81-49f0-bc3d-a4ff138216d6}" },
+    { name: "USB Composite Device", description: "USB Composite Device", pnpId: "USB\\VID_FAED&PID_4870\\102021326040", manufacturer: "(Standard USB Host Controller)", service: "usbccgp", status: "OK", problem: 0, classGuid: "{36fc9e60-c465-11cf-8056-444553540000}" },
+    { name: "USB 输入设备", description: "USB 输入设备", pnpId: "USB\\VID_FAED&PID_4870&MI_01\\6&15FA31EA&2&0001", manufacturer: "(标准系统设备)", service: "HidUsb", status: "OK", problem: 0, classGuid: "{745a17a0-74d3-11d0-b6fe-00a0c90f57da}" },
+    { name: "USB 串行设备 (COM9)", description: "USB 串行设备", pnpId: "USB\\VID_FAED&PID_4870&MI_02\\6&15FA31EA&2&0002", manufacturer: "Microsoft", service: "usbser", status: "OK", problem: 0, classGuid: "{4d36e978-e325-11ce-bfc1-08002be10318}" },
+    { name: "HID-compliant vendor-defined device", description: "HID-compliant vendor-defined device", pnpId: "HID\\VID_FAED&PID_4870&MI_01\\7&18B0DDF6&0&0000", manufacturer: "(Standard system devices)", service: "HidUsb", status: "OK", problem: 0, classGuid: "{745a17a0-74d3-11d0-b6fe-00a0c90f57da}" },
+    { name: "Camera DFU Device", description: "Camera DFU Device", pnpId: "USB\\VID_2B7E&PID_C711&MI_04\\6&1604019&0&0004", manufacturer: "WinUsb Device", service: "WinUSB", status: "OK", problem: 0, classGuid: "{88bae032-5a81-49f0-bc3d-a4ff138216d6}" },
+    { name: "USB Input Device", description: "USB Input Device", pnpId: "USB\\VID_0B05&PID_1ACE&MI_00\\6&3048FE29&3&0000", manufacturer: "(Standard system devices)", service: "HidUsb", status: "OK", problem: 0, classGuid: "{745a17a0-74d3-11d0-b6fe-00a0c90f57da}" },
+  ];
+  const horco = oc.classifyProbes(horcoRows);
+  assert.strictEqual(horco.length, 1, `Expected 1 deduped Horco probe, got ${JSON.stringify(horco)}`);
+  assert.strictEqual(horco[0].family, "cmsis-dap");
+  assert.strictEqual(horco[0].vid, "FAED");
+  assert.strictEqual(horco[0].pid, "4870");
+  assert.strictEqual(horco[0].name, "Horco CMSIS-DAP v2");
+  assert.strictEqual(horco[0].serialHint, "102021326040");
+
+  const driverless = oc.classifyProbes([
+    { name: "CMSIS-DAP v2", description: "USB 设备", pnpId: "USB\\VID_FAED&PID_4870&MI_00\\6&AAAA&0&0000", manufacturer: "WinUsb Device", service: "", status: "Error", problem: 28, classGuid: "{88bae032-5a81-49f0-bc3d-a4ff138216d6}" },
+  ]);
+  assert.strictEqual(driverless.length, 1, "Driverless CMSIS-DAP v2 must still be detected");
+  assert.strictEqual(driverless[0].problem, 28);
+
+  const mixed = oc.classifyProbes([
+    { name: "STM32 STLink", pnpId: "USB\\VID_0483&PID_3748\\5&230B0289&0&7", manufacturer: "STMicroelectronics", service: "WinUSB", classGuid: "{88bae032-5a81-49f0-bc3d-a4ff138216d6}" },
+    { name: "J-Link driver", pnpId: "USB\\VID_1366&PID_0101\\000775032169", manufacturer: "Segger", service: "WinUSB", classGuid: "{88bae032-5a81-49f0-bc3d-a4ff138216d6}" },
+    { name: "USB 输入设备", pnpId: "USB\\VID_0D28&PID_0204\\9900001", manufacturer: "(Standard system devices)", service: "HidUsb", classGuid: "{745a17a0-74d3-11d0-b6fe-00a0c90f57da}" },
+    { name: "HID-compliant mouse", pnpId: "HID\\VID_0D28&PID_0204\\9900001", manufacturer: "Microsoft", service: "HidUsb", classGuid: "{745a17a0-74d3-11d0-b6fe-00a0c90f57da}" },
+  ]);
+  assert.strictEqual(mixed.length, 3, `Expected 3 probes (ST-Link/J-Link/DAPLink), got ${JSON.stringify(mixed.map((p) => p.name))}`);
+  assert.strictEqual(mixed.find((p) => p.vid === "0483").family, "stlink");
+  assert.strictEqual(mixed.find((p) => p.vid === "1366").family, "jlink");
+  assert.strictEqual(mixed.find((p) => p.vid === "0D28").family, "cmsis-dap");
+
+  const liveScan = oc.scanProbes();
+  assert(Array.isArray(liveScan.probes), "scanProbes().probes must be an array");
+  assert(/serial_bridge|powershell/.test(liveScan.source), `Unexpected probe scan source: ${liveScan.source}`);
+  assert(!liveScan.error, `Probe scan reported error: ${liveScan.error}`);
+  console.log(`  OK probe enumeration/classification (source=${liveScan.source}, elapsed=${liveScan.elapsedMs}ms, found=${liveScan.probes.length})`);
+
+  const vsBuildTools = cm.findVsCodeBuildTools();
+  if (vsBuildTools) {
+    assert(fs.existsSync(vsBuildTools.cubeCmakeExe), "cube-cmake.exe not found");
+    assert(fs.existsSync(vsBuildTools.cubeExe), "cube.exe not found");
+    console.log(`  OK VS Code STM32Cube auto-build tools: cube-cmake=${path.basename(vsBuildTools.cubeCmakeExe)}, cube=${path.basename(vsBuildTools.cubeExe)}`);
+  } else {
+    console.log("  WARN VS Code STM32Cube build extension not found (build.run will fall back to cmake)");
+  }
+
+  console.log("=== 5. Read-Only Firmware ELF Inspection (flash-only mode, no firmware writes) ===");
+  assert.strictEqual(
+    path.resolve(cfg.elfPath),
+    path.resolve(path.join(cfg.workspaceDir, "build", "Debug", "basic_framework.elf.elf")),
+    "config.elfPath must point to build/Debug/basic_framework.elf.elf"
+  );
+  if (fs.existsSync(cfg.elfPath)) {
+    const curElf = elf.inspectElf(cfg.elfPath, cfg);
+    const board = curElf.fwIdentity.boardName;
+    if (board === "GIMBAL") {
+      const missingGm = ["g_gimbal_tuner_estop", "yaw_motor", "pitch_motor", "friction_l", "friction_r", "loader", "hcan1", "hcan2"].filter((k) => !curElf.symbols[k]);
+      const missingOff = ["DM_T_MOS", "DM_STOP_FLAG", "DM_COMM_DAEMON", "DJI_ECD", "DJI_SPEED", "DJI_CURRENT", "DJI_DAEMON", "DAEMON_TEMP", "CAN_HANDLE", "CAN_TX_ID", "CAN_RX_ID"].filter((k) => curElf.offsets[k] === undefined);
       assert.strictEqual(missingGm.length, 0, `Missing Gimbal DWARF symbols: ${missingGm}`);
       assert.strictEqual(missingOff.length, 0, `Missing struct offsets: ${missingOff}`);
-      console.log(`  GIMBAL ELF: syms=${Object.keys(gmElf.symbols).length}, offsets=${Object.keys(gmElf.offsets).length}`);
-
-      // Verify CHASSIS ELF
-      cm.applyPatch(cfg.workspaceDir, "SENTRY", { activeBoard: "SENTRY_CHASSIS_BOARD" });
-      await cm.runCmakeBuild(cfg.workspaceDir, cfg.cmakeExe);
-      const chElf = elf.inspectElf(cfg.elfPath, cfg);
-      assert.strictEqual(chElf.fwIdentity.boardName, "CHASSIS");
+      console.log(`  GIMBAL ELF (read-only): syms=${Object.keys(curElf.symbols).length}, offsets=${Object.keys(curElf.offsets).length}`);
+    } else if (board === "CHASSIS") {
       const missingCh = [
         "g_chassis_tuner_estop", "g_chassis_calib_cmd", "s_Kv", "s_state", "s_z_t", "LEG_CALIB[0].zero_deg",
         "s_in.q[0]", "s_out.q_star[0]", "s_out.dbg.f_att[0]", "Chassis_IMU_data",
         "hip[0]", "hip[3]", "driven[0]", "driven[3]", "hcan1", "hcan2",
-      ].filter((k) => !chElf.symbols[k]);
-      console.log(`  CHASSIS ELF: syms=${Object.keys(chElf.symbols).length}, missingCritical=${JSON.stringify(missingCh)}, INS_PITCH_off=${chElf.offsets.INS_PITCH}`);
+      ].filter((k) => !curElf.symbols[k]);
       assert.strictEqual(missingCh.length, 0, `Missing Chassis DWARF symbols: ${missingCh}`);
-    } finally {
-      fs.writeFileSync(rpPath, rpBeforeBuild, "utf8");
-      await cm.runCmakeBuild(cfg.workspaceDir, cfg.cmakeExe);
-      const restoredId = elf.inspectElf(cfg.elfPath, cfg).fwIdentity;
-      assert.strictEqual(restoredId.boardName, hadChassisActive ? "CHASSIS" : "GIMBAL");
-      console.log(`  Restored & rebuilt active ELF: ${restoredId.carName}/${restoredId.boardName} @ ${restoredId.time}`);
+      console.log(`  CHASSIS ELF (read-only): syms=${Object.keys(curElf.symbols).length}, INS_PITCH_off=${curElf.offsets.INS_PITCH}`);
+    } else {
+      console.log(`  ELF board=${board} (no GIMBAL/CHASSIS symbol check)`);
     }
   } else {
-    console.log("=== 5. Skipped Firmware ELF Rebuild (--skip-fw-build) ===");
+    console.log("  (build/Debug ELF missing; skipped read-only ELF inspection)");
   }
 
   // Clean synthetic backups created by this test run
@@ -735,6 +793,174 @@ async function main() {
     console.log("  OK toolchain directory scanner, empty-dir guard, safe PATH merge, dual-board CAN & Mini-PC comm tests (incl. 2x auto-check)");
   } finally {
     fs.rmSync(tcTmp, { recursive: true, force: true });
+  }
+
+  console.log("=== 7b. Last-Flashed ELF Cache & Local ELF Fallback ===");
+  const fwTmp = fs.mkdtempSync(path.join(os.tmpdir(), "jft_fwcache_"));
+  try {
+    const curElf = fs.existsSync(cfg.elfPath) ? cfg.elfPath : path.join(cfg.workspaceDir, "build", "Debug", "basic_framework.elf.elf");
+    if (fs.existsSync(curElf)) {
+      const info = elf.inspectElf(curElf, cfg);
+      const savedG = cal.saveLastFlashedElf(curElf, info, fwTmp);
+      const board = info.fwIdentity.boardName;
+      assert.strictEqual(savedG.meta.board, board);
+      assert(fs.existsSync(savedG.path), "Saved last-flashed ELF must exist in host firmware cache");
+      assert.strictEqual(cal.resolveSavedElfPath(board, fwTmp), savedG.path);
+      const fakeChassis = { ...info, fwIdentity: { ...info.fwIdentity, boardName: "CHASSIS" } };
+      const savedC = cal.saveLastFlashedElf(curElf, fakeChassis, fwTmp);
+      assert.strictEqual(savedC.meta.board, "CHASSIS");
+      assert(fs.existsSync(cal.resolveSavedElfPath("CHASSIS", fwTmp)), "Chassis last-flashed ELF must resolve");
+      const manifest = cal.readFirmwareManifest(fwTmp);
+      assert(manifest.gimbal || manifest.chassis, "manifest.json must record saved boards");
+      console.log(`  OK last-flashed ELF cache save/resolve (${board} + CHASSIS, manifest.json)`);
+    } else {
+      console.log("  (no build/Debug ELF found; skipped last-flashed cache test)");
+    }
+  } finally {
+    fs.rmSync(fwTmp, { recursive: true, force: true });
+  }
+
+  console.log("=== 8. Gimbal motor_type Live Source Parsing, Empty Guard & File Watcher ===");
+  const realGm = cm.readGimbalMotorTypes(cfg.workspaceDir, "SENTRY");
+  assert.strictEqual(realGm.exists, true);
+  assert.strictEqual(realGm.yaw.type, "DM4310");
+  assert.strictEqual(realGm.pitch.type, "DM4310");
+  assert.strictEqual(realGm.yaw.empty, false);
+  assert.strictEqual(realGm.pitch.empty, false);
+  assert.strictEqual(realGm.motorEnumByValue[8], "DM4310");
+  assert.strictEqual(realGm.motorEnumByValue[9], "DM4340");
+
+  const gmTmp = fs.mkdtempSync(path.join(os.tmpdir(), "jft_gm_type_"));
+  try {
+    const gmDir = path.join(gmTmp, "application", "gimbal");
+    const motorDir = path.join(gmTmp, "modules", "motor");
+    fs.mkdirSync(gmDir, { recursive: true });
+    fs.mkdirSync(motorDir, { recursive: true });
+    fs.writeFileSync(path.join(motorDir, "motor_def.h"), `
+      typedef enum {
+        MOTOR_TYPE_NONE = 0,
+        GM6020_VOLTAGE,
+        GM6020_CURRENT,
+        M3508,
+        M2006,
+        LK9025,
+        HT04,
+        DM8009,
+        DM4310,
+        DM4340,
+      } Motor_Type_e;
+    `, "utf8");
+    const mockGimbalFile = path.join(gmDir, "gimbal.c");
+    const writeMockGimbal = (yawLine, pitchLine, extra = "") => {
+      fs.writeFileSync(mockGimbalFile, `
+        ${extra}
+        void GimbalInit() {
+          Motor_Init_Config_s yaw_config = {
+            .can_init_config = { .tx_id = 0x06, .rx_id = 0x16 },
+            ${yawLine}
+          };
+          Motor_Init_Config_s pitch_config = {
+            .can_init_config = { .tx_id = 0x03, .rx_id = 0x13 },
+            ${pitchLine}
+          };
+          yaw_motor = DMMotorInit(&yaw_config);
+          pitch_motor = DMMotorInit(&pitch_config);
+        }
+      `, "utf8");
+    };
+
+    // Case A: Modified types
+    writeMockGimbal(".motor_type = DM4340,", ".motor_type = DM8009,");
+    const parsedA = cm.readGimbalMotorTypes(gmTmp, "SENTRY");
+    assert.strictEqual(parsedA.yaw.type, "DM4340");
+    assert.strictEqual(parsedA.yaw.empty, false);
+    assert.strictEqual(parsedA.pitch.type, "DM8009");
+    assert.strictEqual(parsedA.pitch.empty, false);
+
+    // Case B: Omitted / blank / commented / MOTOR_TYPE_NONE -> empty === true
+    writeMockGimbal("// .motor_type = DM4310,", ".motor_type = ,");
+    const parsedB = cm.readGimbalMotorTypes(gmTmp, "SENTRY");
+    assert.strictEqual(parsedB.yaw.empty, true);
+    assert.strictEqual(parsedB.yaw.type, null);
+    assert.strictEqual(parsedB.pitch.empty, true);
+    assert.strictEqual(parsedB.pitch.type, null);
+    assert.strictEqual(parsedB.pitch.emptyReason, "blank");
+
+    writeMockGimbal(".motor_type = MOTOR_TYPE_NONE,", "");
+    const parsedC = cm.readGimbalMotorTypes(gmTmp, "SENTRY");
+    assert.strictEqual(parsedC.yaw.empty, true);
+    assert.strictEqual(parsedC.yaw.emptyReason, "MOTOR_TYPE_NONE");
+    assert.strictEqual(parsedC.pitch.empty, true);
+    assert.strictEqual(parsedC.pitch.emptyReason, "omitted");
+
+    // Case C: Macro indirection & post-init assignment
+    writeMockGimbal(".motor_type = CUSTOM_YAW_TYPE,", ".motor_type = DM4310,", "#define CUSTOM_YAW_TYPE DM4340\n");
+    fs.appendFileSync(mockGimbalFile, "\nvoid after() { pitch_config.motor_type = GM6020_CURRENT; }\n", "utf8");
+    const parsedD = cm.readGimbalMotorTypes(gmTmp, "SENTRY");
+    assert.strictEqual(parsedD.yaw.type, "DM4340");
+    assert.strictEqual(parsedD.pitch.type, "GM6020_CURRENT");
+
+    // Case D: Real-time workspace file watcher pushes status on save
+    writeMockGimbal(".motor_type = DM4310,", ".motor_type = DM4310,");
+    const mockCfgPath = path.join(gmTmp, "cfg.json");
+    fs.writeFileSync(mockCfgPath, JSON.stringify({
+      workspaceDir: gmTmp,
+      elfPath: path.join(gmTmp, "none.elf"),
+      activeCar: "SENTRY",
+      activeBoard: "GIMBAL",
+    }), "utf8");
+    const watchEng = new cal.TunerEngine(mockCfgPath);
+    try {
+      const statusUpdatePromise = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Workspace watcher did not emit status within 2500ms")), 2500);
+        watchEng.on("status", (st) => {
+          const gm = st?.workspaceConfig?.gimbalMotors;
+          if (gm?.yaw?.type === "DM4340" && gm?.pitch?.empty === true) {
+            clearTimeout(timer);
+            resolve(st);
+          }
+        });
+      });
+      await new Promise((r) => setTimeout(r, 120));
+      writeMockGimbal(".motor_type = DM4340,", "// .motor_type = DM4310,");
+      const liveSt = await statusUpdatePromise;
+      assert.strictEqual(liveSt.workspaceConfig.gimbalMotors.yaw.type, "DM4340");
+      assert.strictEqual(liveSt.workspaceConfig.gimbalMotors.pitch.empty, true);
+    } finally {
+      watchEng.dispose();
+    }
+
+    // Case E: buildMotorsSnapshot combines live code motor_type with MCU DM_MOTOR_TYPE mismatch detection
+    const snapMotors = cal.buildMotorsSnapshot(
+      { "yawMotor.state": 1, "yawMotor.daemon_temp": 10, "yawMotor.motor_type": 8, "pitchMotor.state": 1, "pitchMotor.daemon_temp": 10, "pitchMotor.motor_type": 8 },
+      { yawMotor: { bus: "CAN2", txId: 6, rxId: 0x16, motorType: 8 }, pitchMotor: { bus: "CAN1", txId: 3, rxId: 0x13, motorType: 8 } },
+      { yawMotor: 0x20004000, pitchMotor: 0x20004100 },
+      "GIMBAL",
+      {
+        exists: true,
+        motorEnumByValue: cm.parseMotorTypeEnum(gmTmp).byValue,
+        yaw: { empty: false, type: "DM4340", raw: "DM4340" },
+        pitch: { empty: true, emptyReason: "blank", type: null, raw: "" },
+      }
+    );
+    assert.strictEqual(snapMotors.gimbal[0].motorTypeName, "DM4340");
+    assert.strictEqual(snapMotors.gimbal[0].mcuMotorType, "DM4310");
+    assert.strictEqual(snapMotors.gimbal[0].motorTypeMismatch, true);
+    assert.strictEqual(snapMotors.gimbal[1].motorTypeEmpty, true);
+    assert(snapMotors.gimbal[1].label.includes("空"), "Empty pitch label must clearly show 空");
+    assert.strictEqual(snapMotors.gimbal[1].motorTypeMismatch, true);
+
+    // Case F: Frontend no longer hardcodes DM4310 for yaw/pitch UI
+    const appUiSrc = fs.readFileSync(path.join(ROOT, "frontend/app.js"), "utf8");
+    const elfUiSrc = fs.readFileSync(path.join(ROOT, "backend/elf_inspector.js"), "utf8");
+    assert(elfUiSrc.includes("DM_MOTOR_TYPE"), "elf_inspector.js must query DM_MOTOR_TYPE");
+    assert(appUiSrc.includes("getGimbalAxisTypeInfo") && appUiSrc.includes("syncGimbalMotorTypeChangeFeedback"));
+    assert(!appUiSrc.includes('tl("Yaw 轴 (DM4310)"'), "app.js must not hardcode DM4310 on Yaw standby card");
+    assert(!appUiSrc.includes('tl("Pitch 轴 (DM4310)"'), "app.js must not hardcode DM4310 on Pitch standby card");
+    assert(!appUiSrc.includes('tl("云台关节电机 (DM4310)"'), "app.js must not hardcode DM4310 in gimbal subhead");
+    console.log("  OK real gimbal.c parsing, blank/omitted/commented/NONE empty handling, live watcher, and UI sync");
+  } finally {
+    fs.rmSync(gmTmp, { recursive: true, force: true });
   }
 
   console.log("\nALL OFFLINE VERIFICATION CHECKS PASSED!");

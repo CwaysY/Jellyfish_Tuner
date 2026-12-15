@@ -38,6 +38,7 @@ const state = {
   commAutoProgress: "",
   commConnSeq: 0,
   commAutoTestedSeq: 0,
+  prevGimbalMotorsSig: null,
   canvasMonoFont: '"Cascadia Mono", "Consolas", "Noto Sans SC", "Microsoft YaHei", monospace',
   fontSizePx: 14,
   fontScale: 1,
@@ -1000,8 +1001,9 @@ function renderStatus(st) {
   const activeBoard = st.mcuIdentity?.boardName || state.board;
   if (!state.telem) {
     renderStandbyGauges(activeBoard);
-    renderMotorStatus(activeBoard, null, null);
   }
+  renderMotorStatus(activeBoard, state.telem?.motors || null, state.telem?.canEsr || null);
+  syncGimbalMotorTypeChangeFeedback(st);
   if (st.workspaceConfig?.legTable?.length && !state.swLegTable) {
     drawLegTableChart(st.workspaceConfig.legTable);
     renderLegTableText(st.workspaceConfig.legTable);
@@ -1443,11 +1445,113 @@ function renderStandbyGauges(board) {
     return "";
   }
 
+  function getGimbalAxisTypeInfo(motorKey, telemMotor = null) {
+    const isYaw = motorKey === "yawMotor" || motorKey === "yaw";
+    const axis = isYaw ? "yaw" : "pitch";
+    const gm = state.status?.workspaceConfig?.gimbalMotors;
+    if (gm && gm.exists) {
+      const info = isYaw ? gm.yaw : gm.pitch;
+      const empty = Boolean(info?.empty);
+      const type = empty ? null : (info?.type || null);
+      const mcuType = telemMotor?.mcuMotorType || null;
+      const mcuCode = telemMotor?.mcuMotorTypeCode ?? null;
+      const mismatch = Boolean(
+        telemMotor?.ready &&
+        mcuType &&
+        ((empty && mcuCode !== 0) || (!empty && type && mcuType !== type))
+      );
+      return { axis, fromCode: true, empty, emptyReason: info?.emptyReason || null, type, raw: info?.raw || "", mcuType, mismatch };
+    }
+    if (telemMotor && (telemMotor.motorTypeName || telemMotor.motorTypeEmpty)) {
+      return {
+        axis,
+        fromCode: false,
+        empty: Boolean(telemMotor.motorTypeEmpty),
+        emptyReason: telemMotor.motorTypeEmptyReason || null,
+        type: telemMotor.motorTypeEmpty ? null : telemMotor.motorTypeName,
+        raw: telemMotor.motorTypeRaw || "",
+        mcuType: telemMotor.mcuMotorType || null,
+        mismatch: Boolean(telemMotor.motorTypeMismatch),
+      };
+    }
+    return {
+      axis,
+      fromCode: false,
+      empty: true,
+      emptyReason: gm ? "missing_file" : "uninitialized",
+      type: null,
+      raw: "",
+      mcuType: null,
+      mismatch: false,
+    };
+  }
+
+  function formatGimbalMotorLabel(motorKey, telemMotor = null) {
+    const info = getGimbalAxisTypeInfo(motorKey, telemMotor);
+    const axisZh = motorKey === "yawMotor" ? "Yaw 轴" : "Pitch 轴";
+    const axisEn = motorKey === "yawMotor" ? "Yaw" : "Pitch";
+    if (info.empty) {
+      return tl(`${axisZh} (空 · 未填写)`, `${axisEn} (Empty)`);
+    }
+    return tl(`${axisZh} (${info.type})`, `${axisEn} (${info.type})`);
+  }
+
+  function syncGimbalMotorTypeChangeFeedback(st) {
+    const gm = st?.workspaceConfig?.gimbalMotors;
+    if (!gm) return;
+    const sig = JSON.stringify({
+      exists: Boolean(gm.exists),
+      yt: gm.yaw?.type || null,
+      ye: Boolean(gm.yaw?.empty),
+      pt: gm.pitch?.type || null,
+      pe: Boolean(gm.pitch?.empty),
+    });
+    if (state.prevGimbalMotorsSig === null) {
+      state.prevGimbalMotorsSig = sig;
+      return;
+    }
+    if (state.prevGimbalMotorsSig === sig) return;
+    state.prevGimbalMotorsSig = sig;
+    const yTxt = gm.yaw?.empty ? tl("空（未填写）", "Empty") : (gm.yaw?.type || "--");
+    const pTxt = gm.pitch?.empty ? tl("空（未填写）", "Empty") : (gm.pitch?.type || "--");
+    if (gm.yaw?.empty || gm.pitch?.empty) {
+      appendLog(`检测到 gimbal.c motor_type 变更: Yaw=${yTxt}, Pitch=${pTxt}`, "warn");
+      showToast(
+        tl("云台电机类型变更 · 存在为空项", "Motor Type Changed · Empty Field"),
+        `Yaw: ${yTxt} · Pitch: ${pTxt}`,
+        "warn",
+        4200
+      );
+    } else {
+      appendLog(`检测到 gimbal.c motor_type 同步更新: Yaw=${yTxt}, Pitch=${pTxt}`);
+      showToast(
+        tl("云台电机类型已同步更新", "Gimbal Motor Types Synced"),
+        `Yaw: ${yTxt} · Pitch: ${pTxt}`,
+        "ok",
+        3200
+      );
+    }
+  }
+
   function renderDmMotorCard(m, connected) {
     const b = dmCardBadge(m, connected);
+    const isGimbalAxis = m.key === "yawMotor" || m.key === "pitchMotor";
+    const axisTypeInfo = isGimbalAxis ? getGimbalAxisTypeInfo(m.key, m) : null;
+    const displayLabel = isGimbalAxis ? formatGimbalMotorLabel(m.key, m) : m.label;
     const busLine = m.bus && m.bus !== "--"
       ? `${m.bus} · tx=0x${Number(m.txId || 0).toString(16)} rx=0x${Number(m.rxId || 0).toString(16)}`
       : "CAN --";
+    let typeTagHtml = "";
+    if (axisTypeInfo) {
+      if (axisTypeInfo.empty) {
+        typeTagHtml = `<span class="motor-type-tag is-empty">⚠ ${tl("代码中未填 motor_type（空）", "motor_type empty in code")}</span>`;
+      } else if (axisTypeInfo.mismatch) {
+        typeTagHtml = `<span class="motor-type-tag is-mismatch">${tl(`片内 ${axisTypeInfo.mcuType} · 代码为 ${axisTypeInfo.type}`, `MCU ${axisTypeInfo.mcuType} · Code ${axisTypeInfo.type}`)}</span>`;
+      } else {
+        typeTagHtml = `<span class="motor-type-tag is-set">${escHtml(axisTypeInfo.type)}</span>`;
+      }
+    }
+    const cardExtraCls = axisTypeInfo?.empty && !b.cardCls ? "is-empty-type" : b.cardCls;
     const isHip = m.legName !== undefined;
     const rows = isHip ? [
       [tl("髋角 q / q*", "Hip q / q*"), `${fmtVal(m.qDeg, 1, "°")} / ${fmtVal(m.qStarDeg, 1, "°")}`],
@@ -1465,11 +1569,11 @@ function renderStandbyGauges(board) {
       [tl("守护计数 dmn", "Daemon"), m.daemonTemp !== undefined ? `${m.daemonTemp}/${m.daemonReload ?? "--"}` : "--"],
     ];
     return `
-      <div class="motor-card ${b.cardCls}">
+      <div class="motor-card ${cardExtraCls}">
         <div class="motor-card-top">
           <div>
-            <div class="motor-name">${m.label}</div>
-            <div class="motor-meta-line">${busLine}</div>
+            <div class="motor-name${axisTypeInfo?.empty ? " is-empty" : ""}">${escHtml(displayLabel)}</div>
+            <div class="motor-meta-line">${escHtml(busLine)}${typeTagHtml}</div>
           </div>
           <span class="pill ${b.cls}">${b.text}</span>
         </div>
@@ -1512,8 +1616,8 @@ function renderStandbyGauges(board) {
     const out = { gimbal: [], shoot: [], hips: [], wheels: [] };
     if (board === "GIMBAL" || board === "ONE") {
       out.gimbal = [
-        { key: "yawMotor", label: tl("Yaw 轴 (DM4310)", "Yaw (DM4310)") },
-        { key: "pitchMotor", label: tl("Pitch 轴 (DM4310)", "Pitch (DM4310)") },
+        { key: "yawMotor", label: formatGimbalMotorLabel("yawMotor") },
+        { key: "pitchMotor", label: formatGimbalMotorLabel("pitchMotor") },
       ];
       out.shoot = [
         { key: "frictionL", label: tl("左摩擦轮 (M3508)", "Fric L (M3508)") },
@@ -1548,9 +1652,16 @@ function renderStandbyGauges(board) {
 
     const parts = [];
     if (data.gimbal?.length) {
+      const yawInf = getGimbalAxisTypeInfo("yawMotor", data.gimbal[0]);
+      const pitchInf = getGimbalAxisTypeInfo("pitchMotor", data.gimbal[1]);
+      const yTxt = yawInf.empty ? tl("空", "Empty") : yawInf.type;
+      const pTxt = pitchInf.empty ? tl("空", "Empty") : pitchInf.type;
+      const gimbalTypeTag = (!yawInf.empty && !pitchInf.empty && yawInf.type === pitchInf.type)
+        ? yawInf.type
+        : `Yaw: ${yTxt} · Pitch: ${pTxt}`;
       parts.push(`
         <div>
-          <div class="motor-subhead"><span>${tl("云台关节电机 (DM4310)", "Gimbal Joint Motors (DM4310)")}</span><span>${tl("实时位置 · 速度 · 力矩 · 温度 · 故障状态字", "Pos · Vel · Torque · Temp · Fault")}</span></div>
+          <div class="motor-subhead"><span>${tl(`云台关节电机 (${gimbalTypeTag})`, `Gimbal Joint Motors (${gimbalTypeTag})`)}</span><span>${tl("实时位置 · 速度 · 力矩 · 温度 · 故障状态字", "Pos · Vel · Torque · Temp · Fault")}</span></div>
           <div class="motor-grid two-wide">${data.gimbal.map((m) => renderDmMotorCard(m, connected)).join("")}</div>
         </div>
       `);
@@ -1585,8 +1696,13 @@ function renderStandbyGauges(board) {
       const chips = [];
       for (const m of [...(data.gimbal || []), ...(data.hips || [])]) {
         const b = dmCardBadge(m, connected);
+        const isGm = m.key === "yawMotor" || m.key === "pitchMotor";
+        const gmInf = isGm ? getGimbalAxisTypeInfo(m.key, m) : null;
+        const axisName = isGm ? (m.key === "yawMotor" ? "Yaw" : "Pitch") : m.label.split(" ")[0];
         const info = connected && m.ready ? `${m.stateText} ${fmtVal(m.tRotor, 0, "°C")}` : b.text;
-        chips.push(`<span class="pill ${b.cls}">${m.label.split(" ")[0]}: ${info}</span>`);
+        const typeSuffix = gmInf ? `(${gmInf.empty ? tl("空", "Empty") : gmInf.type})` : "";
+        const pillCls = gmInf?.empty && !connected ? "pill-warn" : b.cls;
+        chips.push(`<span class="pill ${pillCls}">${axisName}${typeSuffix}: ${info}</span>`);
       }
       for (const m of [...(data.wheels || []), ...(data.shoot || [])]) {
         const b = djiCardBadge(m, connected);
@@ -1675,6 +1791,10 @@ function buildTunerGroups(board) {
       },
     ];
   }
+  const pitchTypeInf = getGimbalAxisTypeInfo("pitchMotor", state.telem?.motors?.gimbal?.[1] || null);
+  const yawTypeInf = getGimbalAxisTypeInfo("yawMotor", state.telem?.motors?.gimbal?.[0] || null);
+  const pitchTypeTag = pitchTypeInf.empty ? tl("空 · 未填写", "Empty") : pitchTypeInf.type;
+  const yawTypeTag = yawTypeInf.empty ? tl("空 · 未填写", "Empty") : yawTypeInf.type;
   return [
     {
       title: tl("Pitch 重力补偿 & 摩擦前馈", "Pitch Gravity Comp & Friction FF"),
@@ -1688,7 +1808,8 @@ function buildTunerGroups(board) {
       ],
     },
     {
-      title: tl("Pitch 双环 PID (DM 电机结构)", "Pitch Dual-Loop PID (DM Motor)"),
+      titleKey: "pitch_pid",
+      title: tl(`Pitch 双环 PID (${pitchTypeTag})`, `Pitch Dual-Loop PID (${pitchTypeTag})`),
       items: [
         { label: "Angle Kp", sym: "pitchMotor.ang_kp", macro: "GIMBAL_PITCH_ANGLE_KP", min: 0, max: 4, step: 0.02 },
         { label: "Angle Ki", sym: "pitchMotor.ang_ki", macro: "GIMBAL_PITCH_ANGLE_KI", min: 0, max: 1, step: 0.005 },
@@ -1698,7 +1819,8 @@ function buildTunerGroups(board) {
       ],
     },
     {
-      title: tl("Yaw 双环 PID (DM 电机结构)", "Yaw Dual-Loop PID (DM Motor)"),
+      titleKey: "yaw_pid",
+      title: tl(`Yaw 双环 PID (${yawTypeTag})`, `Yaw Dual-Loop PID (${yawTypeTag})`),
       items: [
         { label: "Angle Kp", sym: "yawMotor.ang_kp", macro: "GIMBAL_YAW_ANGLE_KP", min: 0, max: 4, step: 0.02 },
         { label: "Angle Ki", sym: "yawMotor.ang_ki", macro: "GIMBAL_YAW_ANGLE_KI", min: 0, max: 1, step: 0.005 },
@@ -1714,14 +1836,21 @@ let tunerRenderedBoard = null;
 function renderTunerGroups() {
   const board = state.mcuIdentity?.boardName || state.board;
   const sig = `${board}:${getUiLang()}`;
-  if (tunerRenderedBoard === sig) return;
-  tunerRenderedBoard = sig;
   const groups = buildTunerGroups(board);
+  if (tunerRenderedBoard === sig) {
+    for (const g of groups) {
+      if (!g.titleKey) continue;
+      const titleEl = document.querySelector(`[data-tuner-card-title="${g.titleKey}"]`);
+      if (titleEl) titleEl.textContent = g.title;
+    }
+    return;
+  }
+  tunerRenderedBoard = sig;
   const defs = state.status?.workspaceConfig?.defines || {};
 
   $("tunerGroups").innerHTML = groups.map((g, gi) => `
     <div class="chamfer-card">
-      <div class="card-head"><span class="card-title">${g.title}</span></div>
+      <div class="card-head"><span class="card-title"${g.titleKey ? ` data-tuner-card-title="${g.titleKey}"` : ""}>${g.title}</span></div>
       ${g.items.map((it, ii) => {
         const initVal = it.macro && defs[it.macro] !== undefined ? defs[it.macro] : it.min;
         return `
@@ -2059,11 +2188,28 @@ $("btnClearMiniLog").onclick = () => {
 };
 
 $("btnRefreshProbes").onclick = () => withBusy($("btnRefreshProbes"), "⏳", "扫描 USB 调试探针", async () => {
-  await rpc("probes.list");
+  const scanRes = await rpc("probes.list");
   const st = await rpc("status.get");
   renderStatus(st);
   const cnt = (st.probes || []).length;
-  showToast("探针扫描完成", cnt ? `发现 ${cnt} 个探针: ${st.probes.map((p) => p.name).join(", ")}` : "未发现已插入的调试探针", cnt ? "ok" : "warn");
+  const scan = st.probeScan || scanRes?.probeScan || null;
+  if (cnt) {
+    const names = st.probes.map((p) => `${p.name}${p.serialHint ? ` (${p.serialHint})` : ""}`).join(", ");
+    const bad = st.probes.filter((p) => p.problem && p.problem !== 0);
+    if (bad.length) {
+      showToast(tl("探针扫描完成（设备驱动异常）", "Probe Scan (Driver Issue)"),
+        `${tl("发现", "Found")} ${cnt}: ${names} · ${tl("异常码", "Problem")} ${bad.map((p) => `${p.name}#${p.problem}`).join(", ")}`,
+        "warn", 7000);
+      appendLog(`探针扫描 (${scan?.source || "local"}): 发现 ${cnt} 个，其中 ${bad.length} 个设备状态异常 (${bad.map((p) => `${p.name}#${p.problem}`).join(", ")})；如无法连接请在设备管理器检查 WinUSB/驱动`, "warn");
+    } else {
+      showToast("探针扫描完成", `发现 ${cnt} 个探针: ${names}`, "ok");
+      appendLog(`探针扫描完成 (${scan?.source || "local"}): 发现 ${cnt} 个探针: ${names}`);
+    }
+  } else {
+    const detail = scan?.error ? `: ${scan.error}` : "";
+    showToast("未发现调试探针", `已扫描本机 USB 端口，未发现已插入的调试探针${detail}`, "warn", 7000);
+    appendLog(`探针扫描为空 (${scan?.source || "local"}${detail})`, scan?.error ? "error" : "warn");
+  }
 });
 $("btnKillOpenocd").onclick = () => withBusy($("btnKillOpenocd"), "⏳ 清理中...", "清理残留 OpenOCD 进程", async () => {
   await rpc("openocd.killAll");
@@ -2081,12 +2227,12 @@ $("selBoard").onchange = async (e) => {
   try {
     state.telem = null;
     renderStatus(await rpc("config.save", { activeBoard: e.target.value }));
-    showToast("已切换目标板视图", `${e.target.value}（仅切换界面/待编目标；如需更新固件请点编译并烧录）`, "ok", 2800);
+    showToast("已切换目标板视图", `${e.target.value}（仅切换界面与遥测视图；固件可用【切换宏 + 编译并烧录】自动调用 VS Code 编译，或先在 VS Code / EmberProbe 编译后再【烧录 build/Debug 当前 ELF】）`, "ok", 3600);
   } catch (err) { toastError(err); }
 };
 // Connect / Disconnect / E-Stop
 $("btnConnect").onclick = () => runWithToolchainGate({
-  mode: "flash",
+  mode: "observe",
   btn: $("btnConnect"),
   busyText: tl("⏳ 连接中...", "⏳ Connecting..."),
   title: tl("连接 DAP-Link SWD", "Connect DAP-Link SWD"),
@@ -2120,7 +2266,7 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// Build & Flash
+// Build & Flash (compile runs through VS Code STM32Cube cube-cmake)
 function getTargetBoardMacro() {
   const car = $("selCar").value;
   const board = $("selBoard").value;
@@ -2146,9 +2292,10 @@ $("btnBuildOnly").onclick = () => runWithToolchainGate({
   title: `切换并编译 ${getTargetBoardMacro()}`,
   fn: async () => {
     const macro = getTargetBoardMacro();
-    appendLog(`切换板型宏并编译 ${macro}...`);
+    appendLog(`切换板型宏并调用 VS Code STM32Cube (cube-cmake) 编译 ${macro}...`);
     const res = await rpc("build.run", { car: $("selCar").value, activeBoard: macro });
-    appendLog("CMake 编译完成！");
+    appendLog(`VS Code 编译完成 (${res.builder || "cube-cmake"})！`);
+    renderStatus(await rpc("status.get"));
     showToast("编译完成", res.elfInfo ? `${res.elfInfo.carName}/${res.elfInfo.boardName} @ ${res.elfInfo.time}` : macro, "ok");
   },
 });
@@ -2161,7 +2308,8 @@ $("btnFlashOnly").onclick = () => runWithToolchainGate({
     const probes = state.status?.probes || [];
     const idx = Number($("selProbe").value || 0);
     appendLog("开始通过 OpenOCD 烧录 ELF...");
-    await rpc("flash.run", { probe: probes[idx] || null, reconnect: true });
+    const fres = await rpc("flash.run", { probe: probes[idx] || null, reconnect: true });
+    if (fres?.savedElf?.path) appendLog(`已保存上次烧录的 ${fres.savedElf.meta.board} 板 ELF 到上位机目录: ${fres.savedElf.path}`);
     renderStatus(await rpc("status.get"));
     appendLog("烧录校验完成并已重连 SWD！");
     showToast("烧录成功并重连", "已核验 JFT1 固件签名", "ok", 4500);
@@ -2170,22 +2318,22 @@ $("btnFlashOnly").onclick = () => runWithToolchainGate({
 $("btnBuildFlash").onclick = () => runWithToolchainGate({
   mode: "build_flash",
   btn: $("btnBuildFlash"),
-  busyText: tl("⏳ 构建烧录中...", "⏳ Building & Flashing..."),
-  title: `编译并烧录 ${getTargetBoardMacro()}`,
+  busyText: tl("⏳ 自动编译并烧录中...", "⏳ Building & Flashing..."),
+  title: `自动编译并烧录 ${getTargetBoardMacro()}`,
   fn: async () => {
     const macro = getTargetBoardMacro();
-    appendLog(`1/2 编译 ${macro}...`);
+    appendLog(`1/2 自动调用 VS Code STM32Cube (cube-cmake) 切换宏并编译 ${macro}...`);
     await rpc("build.run", { car: $("selCar").value, activeBoard: macro });
     appendLog("2/2 烧录固件并验证 JFT1 签名...");
     const probes = state.status?.probes || [];
     const idx = Number($("selProbe").value || 0);
-    await rpc("flash.run", { probe: probes[idx] || null, reconnect: true });
+    const fres = await rpc("flash.run", { probe: probes[idx] || null, reconnect: true });
+    if (fres?.savedElf?.path) appendLog(`已保存上次烧录的 ${fres.savedElf.meta.board} 板 ELF 到上位机目录: ${fres.savedElf.path}`);
     renderStatus(await rpc("status.get"));
-    appendLog("一键切换+编译+烧录+验签全部完成！");
-    showToast("构建烧录全部完成", `${macro} 已就绪`, "ok", 4500);
+    appendLog("自动编译 + 烧录 + 验签全部完成！");
+    showToast("编译烧录全部完成", `${macro} 已就绪`, "ok", 4500);
   },
 });
-
 // Backups
 async function refreshBackups() {
   try {
@@ -2553,7 +2701,7 @@ $("btnModalConfirm").onclick = () => withBusy($("btnModalConfirm"), "⏳ 写入�
   if (!pendingPatch) return;
   const res = await rpc("config.applyPatch", { car: $("selCar").value, patch: pendingPatch });
   $("diffModal").classList.add("hidden");
-  appendLog(`源码已写入并自动备份 (${res.touched.join(", ")})；请点击【一键切换+编译并烧录】生效到板子。`);
+  appendLog(`源码已写入并自动备份 (${res.touched.join(", ")})；请点击【切换宏 + 编译并烧录】自动调用 VS Code 编译并生效到板子（或先手动编译后再仅烧录）。`);
   await refreshBackups();
   renderStatus(await rpc("status.get"));
   showToast("源码修改已写入", res.touched.length ? "已创建自动备份，记得重新编译烧录" : "文件内容无变化", "ok", 4500);
@@ -2922,11 +3070,11 @@ function renderGitOverview(ov) {
     $("btnGitOpenRepo").dataset.url = gh.htmlUrl;
   } else {
     $("gitRepoMeta").innerHTML = `
-      <strong class="text-gold">${escHtml(originRem?.github?.fullName || originRem?.fetchUrl || tl("本地 Git 仓库", "Local Git Repo"))}</strong>
+      <strong class="text-gold">${escHtml(originRem?.repo?.fullName || originRem?.github?.fullName || originRem?.fetchUrl || tl("本地 Git 仓库", "Local Git Repo"))}</strong>
       <span class="pill pill-dim">HEAD @ ${escHtml(ov.headHash || "--")}</span>
       ${ghErrNote}
     `;
-    $("btnGitOpenRepo").dataset.url = originRem?.github ? `https://github.com/${originRem.github.fullName}` : "https://github.com";
+    $("btnGitOpenRepo").dataset.url = originRem?.webUrl || (originRem?.github ? `https://github.com/${originRem.github.fullName}` : "https://gitee.com/CwaysYCwaysY/suspension_infantry");
   }
 
   // Branches select + emptiness labels
@@ -3076,8 +3224,11 @@ $("btnGitOpenPatPage").onclick = () => rpc("github.openExternal", {
 }).catch(toastError);
 
 $("btnGitOpenRepo").onclick = () => rpc("github.openExternal", {
-  url: $("btnGitOpenRepo").dataset.url || "https://github.com",
+  url: $("btnGitOpenRepo").dataset.url || "https://gitee.com/CwaysYCwaysY/suspension_infantry",
 }).catch(toastError);
+$("btnOpenGiteeRepo")?.addEventListener("click", () => rpc("github.openExternal", {
+  url: "https://gitee.com/CwaysYCwaysY/suspension_infantry",
+}).catch(toastError));
 
 $("btnGitLoginPat").onclick = () => withBusy($("btnGitLoginPat"), "⏳ 验证中...", "验证 GitHub PAT 登录", async () => {
   const token = $("inpGitPat").value.trim();
@@ -3458,18 +3609,28 @@ const toolchainState = {
 
 function isToolchainReadyForMode(inspected, mode = "all") {
   if (!inspected) return false;
-  if (mode === "build") return Boolean(inspected.readyForBuild);
-  if (mode === "flash") return Boolean(inspected.readyForFlash);
-  if (mode === "elf") return Boolean(inspected.readyForElf);
-  return Boolean(inspected.readyForAll);
+  return getMissingToolsForMode(inspected, mode).length === 0;
 }
 
 function getMissingToolsForMode(inspected, mode = "all") {
   if (!inspected || !Array.isArray(inspected.tools)) return [];
-  if (mode === "build") return inspected.tools.filter((x) => !x.found && (x.role === "build" || x.role === "elf"));
-  if (mode === "flash") return inspected.tools.filter((x) => !x.found && (x.role === "flash" || x.role === "elf"));
-  if (mode === "elf") return inspected.tools.filter((x) => !x.found && (x.id === "armGdb" || x.id === "armNm"));
-  return inspected.tools.filter((x) => !x.found);
+  const byId = (id) => inspected.tools.find((t) => t.id === id);
+  const missing = (ids) => ids.map(byId).filter((t) => t && !t.found);
+  const vscodeBuildFound = Boolean(inspected.vscodeBuild && inspected.vscodeBuild.found);
+  const cmakeFound = Boolean(byId("cmake") && byId("cmake").found);
+  const buildChainMissing = () => {
+    if (vscodeBuildFound || cmakeFound) return [];
+    return [{ id: "vscodeBuild", exeName: "VS Code STM32Cube (cube-cmake/cube)", labelZh: "VS Code STM32Cube 编译链", labelEn: "VS Code STM32Cube Build" }];
+  };
+  const elfMissing = missing(["armGdb", "armNm"]);
+  const observeMissing = missing(["openocd", "armGdb", "armNm"]);
+  const buildMissing = [...elfMissing, ...buildChainMissing()];
+  const dedupe = (arr) => [...new Map(arr.map((t) => [t.id, t])).values()];
+  if (mode === "observe" || mode === "flash") return observeMissing;
+  if (mode === "build") return dedupe(buildMissing);
+  if (mode === "build_flash") return dedupe([...buildMissing, ...observeMissing]);
+  if (mode === "elf") return elfMissing;
+  return dedupe([...observeMissing, ...buildMissing]);
 }
 
 function collectFoundPathsMap(inspected) {
@@ -3490,14 +3651,15 @@ function renderToolchainButton() {
     btn.innerHTML = `🛠 <span>${escHtml(lbl)}</span>`;
     return;
   }
-  const total = tc.tools.length;
-  const okCnt = tc.tools.filter((x) => x.found).length;
-  if (tc.readyForAll) {
+  const missingReq = getMissingToolsForMode(tc, "all");
+  if (missingReq.length === 0) {
     btn.className = "btn btn-ghost toolchain-btn-ok";
-    btn.innerHTML = `🛠 <span>${escHtml(lbl)} (${okCnt}/${total})</span>`;
+    btn.innerHTML = `🛠 <span>${escHtml(lbl)}</span>`;
+    btn.title = tl("所需工具链已就绪", "Required toolchain is ready");
   } else {
     btn.className = "btn btn-ghost toolchain-btn-warn";
-    btn.innerHTML = `⚠ <span>${escHtml(lbl)} (${okCnt}/${total})</span>`;
+    btn.innerHTML = `⚠ <span>${escHtml(lbl)}</span>`;
+    btn.title = `${tl("缺少", "Missing")}: ${missingReq.map((x) => x.exeName).join(", ")}`;
   }
 }
 
@@ -3506,8 +3668,8 @@ function renderToolchainModal() {
   if (!tc) return;
   const mode = toolchainState.pendingMode || "all";
   const missingReq = getMissingToolsForMode(tc, mode);
-  const missingAll = tc.tools.filter((x) => !x.found);
-  const readyForPending = isToolchainReadyForMode(tc, mode);
+  const observeMissing = getMissingToolsForMode(tc, "observe");
+  const buildMissing = getMissingToolsForMode(tc, "build");
 
   const banner = $("toolchainBanner");
   if (banner) {
@@ -3515,30 +3677,28 @@ function renderToolchainModal() {
     if (toolchainState.bannerOverride) {
       banner.className = `banner ${toolchainState.bannerOverride.level || "warn"}`;
       banner.textContent = toolchainState.bannerOverride.text;
-    } else if (missingReq.length > 0) {
-      const names = missingReq.map((x) => x.exeName).join(", ");
-      banner.className = "banner error";
-      banner.textContent = tl(
-        `检测到当前电脑缺少所需工具链 (${names})，无法直接继续操作。请选择本地已放置工具链的文件夹进行自动识别。`,
-        `Missing required tools (${names}) on this PC. Select a local toolchain folder below to detect available tools.`
-      );
-    } else if (missingAll.length > 0) {
-      const names = missingAll.map((x) => x.exeName).join(", ");
+    } else if (observeMissing.length > 0 || buildMissing.length > 0) {
+      const parts = [];
+      if (observeMissing.length > 0) parts.push(`${tl("观测/烧录需要", "Observe/Flash requires")}: ${observeMissing.map((x) => x.exeName).join(", ")}`);
+      if (buildMissing.length > 0) parts.push(`${tl("编译需要", "Build requires")}: ${buildMissing.map((x) => x.exeName).join(", ")}`);
       banner.className = "banner warn";
       banner.textContent = tl(
-        `部分编译工具暂未找到 (${names})；如需本地编译固件，请选择包含对应工具的文件夹。`,
-        `Some build tools are still missing (${names}); pick a local toolchain folder if firmware compilation is needed.`
+        `工具链检测警告：${parts.join("；")}。未检测到时仍可继续操作，但对应功能可能失败；可在下方选择工具链目录配置。`,
+        `Toolchain warning: ${parts.join("; ")}. You can still continue, but the related action may fail; configure a toolchain folder below if needed.`
       );
     } else if (toolchainState.pendingRunner) {
       banner.className = "banner";
       banner.style.borderColor = "var(--green)";
       banner.style.color = "#bbf7d0";
       banner.textContent = tl(
-        "✔ 所需工具链已全部就绪！可按需自动写入环境变量，或直接点击【保存并继续执行】。",
-        "✔ Required toolchain is ready! You can configure Windows PATH below or click Save & Continue."
+        "✔ 当前操作所需工具链已就绪！可按需自动写入环境变量，或直接点击【保存并继续执行】。",
+        "✔ Toolchain required for this action is ready! You can configure Windows PATH below or click Save & Continue."
       );
     } else {
-      banner.className = "banner hidden";
+      banner.className = "banner";
+      banner.style.borderColor = "var(--green)";
+      banner.style.color = "#bbf7d0";
+      banner.textContent = tl("✔ 观测/烧录/编译所需工具链已就绪。", "✔ Toolchain required for observe/flash/build is ready.");
     }
   }
 
@@ -3554,21 +3714,50 @@ function renderToolchainModal() {
 
   const tbody = $("toolchainTableBody");
   if (tbody) {
-    tbody.innerHTML = tc.tools.map((item) => {
+    const displayTools = tc.tools.filter((x) => ["openocd", "armGdb", "armNm"].includes(x.id));
+    if (tc.vscodeBuild) {
+      displayTools.push({
+        id: "vscodeBuild",
+        exeName: "cube-cmake.exe + cube.exe",
+        labelZh: "VS Code STM32Cube 编译链",
+        labelEn: "VS Code STM32Cube Build",
+        roleLabelZh: "编译",
+        roleLabelEn: "Build",
+        found: Boolean(tc.vscodeBuild.found),
+        source: tc.vscodeBuild.found ? "vscode" : "missing",
+        effectivePath: tc.vscodeBuild.cubeCmakeExe || "",
+        inUserPath: false,
+        inMachinePath: false,
+        inProcessPath: false,
+      });
+    }
+    if (!(tc.vscodeBuild && tc.vscodeBuild.found)) {
+      const cm = tc.tools.find((x) => x.id === "cmake");
+      if (cm) displayTools.push(cm);
+    }
+    tbody.innerHTML = displayTools.map((item) => {
       const label = tl(item.labelZh, item.labelEn);
       const roleLbl = tl(item.roleLabelZh, item.roleLabelEn);
-      const srcTag = item.source === "scanned"
+      const srcTag = item.source === "vscode"
+        ? tl("VS Code 扩展", "VS Code Extension")
+        : item.source === "scanned"
         ? tl("本次扫描", "Scanned")
         : item.source === "path"
           ? tl("系统 PATH", "PATH")
           : item.source === "config"
             ? tl("当前配置", "Config")
             : tl("缺失", "Missing");
-      const statusHtml = item.found
+      const statusHtml = item.id === "vscodeBuild" && !item.found
+        ? `<span class="pill pill-warn">✕ ${tl("未找到（使用 cmake 回退）", "Not found (cmake fallback)")}</span>`
+        : item.found
         ? `<span class="pill pill-ok">✓ ${escHtml(srcTag)}</span>`
         : `<span class="pill pill-err">✕ ${tl("未找到", "Not Found")}</span>`;
       let envHtml = `<span class="pill pill-dim">--</span>`;
-      if (item.found) {
+      if (item.id === "vscodeBuild") {
+        envHtml = item.found
+          ? `<span class="pill pill-ok">${tl("VS Code 扩展", "VS Code Extension")}</span>`
+          : `<span class="pill pill-dim">--</span>`;
+      } else if (item.found) {
         if (item.inMachinePath && item.inUserPath) envHtml = `<span class="pill pill-ok">${tl("系统+用户 PATH", "Sys+User PATH")}</span>`;
         else if (item.inMachinePath) envHtml = `<span class="pill pill-ok">${tl("系统 PATH ✓", "System PATH ✓")}</span>`;
         else if (item.inUserPath) envHtml = `<span class="pill pill-ok">${tl("用户 PATH ✓", "User PATH ✓")}</span>`;
@@ -3623,7 +3812,7 @@ function renderToolchainModal() {
   const procBtn = $("btnToolchainProceed");
   if (procBtn) {
     procBtn.classList.toggle("hidden", !toolchainState.pendingRunner);
-    procBtn.disabled = !readyForPending;
+    procBtn.disabled = false;
   }
 }
 
@@ -3706,7 +3895,7 @@ async function scanSelectedToolchainDir(dir) {
 }
 
 async function runWithToolchainGate({ mode = "all", btn, busyText, title, fn }) {
-  let tc;
+  let tc = null;
   try {
     tc = await refreshToolchainStatus();
   } catch (e) {
@@ -3719,26 +3908,24 @@ async function runWithToolchainGate({ mode = "all", btn, busyText, title, fn }) 
     return;
   }
   try {
-    if (isToolchainReadyForMode(tc, mode)) {
-      if (tc.configNeedsSync) {
+    const missingList = getMissingToolsForMode(tc, mode);
+    if (missingList.length > 0) {
+      const names = missingList.map((x) => x.exeName || x.id).join(", ");
+      appendLog(`工具链检测警告 (${mode}): 缺少 ${names}，仍继续执行操作；可在【工具链检查】中配置。`, "warn");
+      showToast(
+        tl("工具链缺失警告", "Toolchain Warning"),
+        tl(`缺少: ${names}；将继续尝试执行`, `Missing: ${names}; continuing anyway`),
+        "warn",
+        4500
+      );
+    } else if (tc.configNeedsSync) {
+      try {
         const applied = await rpc("toolchain.applyConfig", { paths: tc.effectiveMap });
         toolchainState.inspected = applied.inspected;
         renderToolchainButton();
-      }
-      await withBusy(btn, busyText, title, fn);
-      return;
+      } catch { /* non-fatal config sync */ }
     }
-    const missing = getMissingToolsForMode(tc, mode).map((x) => x.exeName).join(", ");
-    showToast(
-      tl("请先配置本地工具链", "Toolchain Required"),
-      tl(`缺少: ${missing}`, `Missing: ${missing}`),
-      "warn",
-      5000
-    );
-    await openToolchainModal({
-      mode,
-      pendingRunner: () => withBusy(btn, busyText, title, fn),
-    });
+    await withBusy(btn, busyText, title, fn);
   } catch (e) {
     toastError(e);
   }

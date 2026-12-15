@@ -3,6 +3,7 @@
 "use strict";
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 
@@ -19,6 +20,321 @@ function getFilePaths(workspaceDir) {
     robotParam: path.join(workspaceDir, "application", "robot_param.h"),
     chassisLeg: path.join(workspaceDir, "application", "chassis", "chassis_leg.c"),
     chassisC: path.join(workspaceDir, "application", "chassis", "chassis.c"),
+    gimbalC: path.join(workspaceDir, "application", "gimbal", "gimbal.c"),
+    motorDefH: path.join(workspaceDir, "modules", "motor", "motor_def.h"),
+  };
+}
+
+const DEFAULT_MOTOR_TYPE_ENUM = {
+  0: "MOTOR_TYPE_NONE",
+  1: "GM6020_VOLTAGE",
+  2: "GM6020_CURRENT",
+  3: "M3508",
+  4: "M2006",
+  5: "LK9025",
+  6: "HT04",
+  7: "DM8009",
+  8: "DM4310",
+  9: "DM4340",
+};
+
+function stripCComments(text) {
+  let out = "";
+  let inSingle = false;
+  let inDouble = false;
+  let inLine = false;
+  let inBlock = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const nx = text[i + 1];
+    if (inLine) {
+      if (ch === "\n" || ch === "\r") {
+        inLine = false;
+        out += ch;
+      } else {
+        out += " ";
+      }
+      continue;
+    }
+    if (inBlock) {
+      if (ch === "*" && nx === "/") {
+        inBlock = false;
+        out += "  ";
+        i++;
+      } else if (ch === "\n" || ch === "\r") {
+        out += ch;
+      } else {
+        out += " ";
+      }
+      continue;
+    }
+    if (inSingle) {
+      out += ch;
+      if (ch === "\\" && i + 1 < text.length) {
+        out += text[++i];
+      } else if (ch === "'") {
+        inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      out += ch;
+      if (ch === "\\" && i + 1 < text.length) {
+        out += text[++i];
+      } else if (ch === '"') {
+        inDouble = false;
+      }
+      continue;
+    }
+    if (ch === "/" && nx === "/") {
+      inLine = true;
+      out += "  ";
+      i++;
+      continue;
+    }
+    if (ch === "/" && nx === "*") {
+      inBlock = true;
+      out += "  ";
+      i++;
+      continue;
+    }
+    if (ch === "'") inSingle = true;
+    else if (ch === '"') inDouble = true;
+    out += ch;
+  }
+  return out;
+}
+
+function parseMotorTypeEnum(workspaceDir) {
+  const byValue = { ...DEFAULT_MOTOR_TYPE_ENUM };
+  const byName = {};
+  for (const [k, v] of Object.entries(byValue)) byName[v] = Number(k);
+
+  const fp = path.join(workspaceDir, "modules", "motor", "motor_def.h");
+  if (!fs.existsSync(fp)) return { byValue, byName };
+  try {
+    const clean = stripCComments(fs.readFileSync(fp, "latin1"));
+    const m = /typedef\s+enum\b(?:\s+[A-Za-z_][A-Za-z0-9_]*)?\s*\{([^{}]*)\}\s*Motor_Type_e\s*;/.exec(clean);
+    if (!m) return { byValue, byName };
+    const parsedByVal = {};
+    const parsedByName = {};
+    let nextVal = 0;
+    for (const part of m[1].split(",")) {
+      const item = part.trim();
+      if (!item) continue;
+      const em = /^([A-Za-z_][A-Za-z0-9_]*)(?:\s*=\s*(.+))?$/.exec(item);
+      if (!em) continue;
+      const name = em[1];
+      let val = nextVal;
+      if (em[2] !== undefined) {
+        const rhs = em[2].trim().replace(/[uUlL]+$/, "");
+        if (/^(?:0x[0-9a-fA-F]+|0b[01]+|\d+)$/.test(rhs)) {
+          val = rhs.startsWith("0b") ? parseInt(rhs.slice(2), 2) : Number(rhs);
+        } else if (Object.prototype.hasOwnProperty.call(parsedByName, rhs)) {
+          val = parsedByName[rhs];
+        }
+      }
+      parsedByName[name] = val;
+      parsedByVal[val] = name;
+      nextVal = val + 1;
+    }
+    if (Object.keys(parsedByName).length > 0) return { byValue: parsedByVal, byName: parsedByName };
+  } catch { /* fallback to defaults */ }
+  return { byValue, byName };
+}
+
+function extractBalancedBraceBlock(text, openBraceIdx) {
+  if (openBraceIdx < 0 || text[openBraceIdx] !== "{") return null;
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = openBraceIdx; i < text.length; i++) {
+    const ch = text[i];
+    if (inSingle) {
+      if (ch === "\\") i++;
+      else if (ch === "'") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === "\\") i++;
+      else if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === "'") { inSingle = true; continue; }
+    if (ch === '"') { inDouble = true; continue; }
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return { body: text.slice(openBraceIdx + 1, i), endIdx: i + 1 };
+    }
+  }
+  return { body: text.slice(openBraceIdx + 1), endIdx: text.length };
+}
+
+function extractTopLevelMotorType(blockBody) {
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let result = { present: false, rawToken: "" };
+  for (let i = 0; i < blockBody.length; i++) {
+    const ch = blockBody[i];
+    if (inSingle) {
+      if (ch === "\\") i++;
+      else if (ch === "'") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === "\\") i++;
+      else if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === "'") { inSingle = true; continue; }
+    if (ch === '"') { inDouble = true; continue; }
+    if (ch === "{") { depth++; continue; }
+    if (ch === "}") { depth = Math.max(0, depth - 1); continue; }
+    if (depth !== 0) continue;
+
+    if (ch === "." && blockBody.slice(i + 1, i + 11) === "motor_type") {
+      const afterKey = blockBody.slice(i + 11);
+      const eq = /^(\s*=)/.exec(afterKey);
+      if (!eq) continue;
+      let j = i + 11 + eq[1].length;
+      let val = "";
+      let valDepth = 0;
+      while (j < blockBody.length) {
+        const vc = blockBody[j];
+        if (valDepth === 0 && (vc === "," || vc === ";" || vc === "}")) break;
+        if (valDepth === 0 && vc === "." && /^\.[A-Za-z_][A-Za-z0-9_]*\s*=/.test(blockBody.slice(j))) break;
+        if (vc === "{" || vc === "(") valDepth++;
+        else if (vc === "}" || vc === ")") valDepth = Math.max(0, valDepth - 1);
+        val += vc;
+        j++;
+      }
+      result = { present: true, rawToken: val.trim() };
+      i = j;
+    }
+  }
+  return result;
+}
+
+function findGimbalAxisConfigVar(cleanText, axisPrefix, motorPtrName) {
+  const preferred = `${axisPrefix}_config`;
+  const rePref = new RegExp(`(?:\\bMotor_Init_Config_s\\s+)?\\b${preferred}\\s*=\\s*\\{`);
+  if (rePref.test(cleanText)) return preferred;
+  const reCall = new RegExp(`\\b${motorPtrName}\\s*=\\s*[A-Za-z_][A-Za-z0-9_]*\\s*\\(\\s*&\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*\\)`);
+  const mc = reCall.exec(cleanText);
+  return mc ? mc[1] : preferred;
+}
+
+function parseAxisMotorType(cleanText, axis, varName, defines, enumInfo) {
+  const reInit = new RegExp(`(?:\\bMotor_Init_Config_s\\s+)?\\b${varName}\\s*=\\s*\\{`, "g");
+  let match = { present: false, rawToken: "" };
+  let blockEnd = 0;
+  let im;
+  while ((im = reInit.exec(cleanText)) !== null) {
+    const openIdx = cleanText.indexOf("{", im.index);
+    const blk = extractBalancedBraceBlock(cleanText, openIdx);
+    if (blk) {
+      match = extractTopLevelMotorType(blk.body);
+      blockEnd = blk.endIdx;
+    }
+  }
+  // Check standalone member assignments like `yaw_config.motor_type = DM4340;` after struct initializer
+  const reAssign = new RegExp(`\\b${varName}\\s*\\.\\s*motor_type\\s*=([^;{}]*)`, "g");
+  reAssign.lastIndex = blockEnd;
+  let am;
+  while ((am = reAssign.exec(cleanText)) !== null) {
+    match = { present: true, rawToken: am[1].trim() };
+  }
+
+  let tok = String(match.rawToken || "").trim();
+  for (let hop = 0; hop < 3 && tok; hop++) {
+    tok = tok.replace(/^\(\s*/, "").replace(/\s*\)$/, "").trim();
+    if (Object.prototype.hasOwnProperty.call(defines, tok)) {
+      tok = String(defines[tok]).trim();
+    } else {
+      break;
+    }
+  }
+
+  let numericVal = null;
+  const numLit = /^(?:0x[0-9a-fA-F]+|\d+)(?:[uUlL]*)$/.exec(tok);
+  if (numLit) {
+    const parsedNum = Number(tok.replace(/[uUlL]+$/, ""));
+    if (Number.isInteger(parsedNum)) {
+      numericVal = parsedNum;
+      tok = enumInfo.byValue[parsedNum] || (parsedNum === 0 ? "MOTOR_TYPE_NONE" : `#${parsedNum}`);
+    }
+  }
+
+  const isEmpty = !match.present || !tok || /^(?:MOTOR_TYPE_NONE|NONE|NULL)$/i.test(tok);
+  let emptyReason = null;
+  if (isEmpty) {
+    if (!match.present) emptyReason = "omitted";
+    else if (!tok) emptyReason = "blank";
+    else emptyReason = "MOTOR_TYPE_NONE";
+  }
+
+  return {
+    axis,
+    configVar: varName,
+    present: match.present,
+    empty: isEmpty,
+    emptyReason,
+    type: isEmpty ? null : tok,
+    enumValue: isEmpty ? 0 : (numericVal ?? enumInfo.byName[tok] ?? null),
+    raw: match.rawToken || "",
+  };
+}
+
+function readGimbalMotorTypes(workspaceDir, carKey = "SENTRY") {
+  const enumInfo = parseMotorTypeEnum(workspaceDir);
+  const gimbalPath = path.join(workspaceDir, "application", "gimbal", "gimbal.c");
+  const rpPath = path.join(workspaceDir, "application", "robot_param.h");
+  const emptyAxis = (axis, configVar, reason) => ({
+    axis,
+    configVar,
+    present: false,
+    empty: true,
+    emptyReason: reason,
+    type: null,
+    enumValue: 0,
+    raw: "",
+  });
+
+  if (!fs.existsSync(gimbalPath)) {
+    return {
+      sourceFile: "application/gimbal/gimbal.c",
+      exists: false,
+      mtimeMs: 0,
+      motorEnumByValue: enumInfo.byValue,
+      yaw: emptyAxis("yaw", "yaw_config", "missing_file"),
+      pitch: emptyAxis("pitch", "pitch_config", "missing_file"),
+    };
+  }
+
+  let mtimeMs = 0;
+  try { mtimeMs = fs.statSync(gimbalPath).mtimeMs; } catch {}
+  const cleanText = stripCComments(fs.readFileSync(gimbalPath, "latin1"));
+  const defines = { ...parseDefines(cleanText) };
+  try {
+    const car = CAR_MAP[carKey];
+    if (car && fs.existsSync(rpPath)) {
+      const rpText = stripCComments(fs.readFileSync(rpPath, "latin1"));
+      const rpSec = findCarSection(rpText, car.macro);
+      Object.assign(defines, parseDefines(rpText.slice(rpSec.start, rpSec.end)));
+    }
+  } catch { /* optional macro enrichment */ }
+
+  const yawVar = findGimbalAxisConfigVar(cleanText, "yaw", "yaw_motor");
+  const pitchVar = findGimbalAxisConfigVar(cleanText, "pitch", "pitch_motor");
+  return {
+    sourceFile: "application/gimbal/gimbal.c",
+    exists: true,
+    mtimeMs,
+    motorEnumByValue: enumInfo.byValue,
+    yaw: parseAxisMotorType(cleanText, "yaw", yawVar, defines, enumInfo),
+    pitch: parseAxisMotorType(cleanText, "pitch", pitchVar, defines, enumInfo),
   };
 }
 
@@ -128,7 +444,12 @@ function readAllConfig(workspaceDir, carKey) {
     }
   }
 
-  return { car: carKey, activeBoards, defines: defs, legTable, tauArmTable, legCalib };
+  let gimbalMotors = null;
+  try {
+    gimbalMotors = readGimbalMotorTypes(workspaceDir, carKey);
+  } catch { /* ignore */ }
+
+  return { car: carKey, activeBoards, defines: defs, legTable, tauArmTable, legCalib, gimbalMotors };
 }
 
 function saveBackup(files, label) {
@@ -407,12 +728,149 @@ function runCmakeBuild(workspaceDir, cmakeExe, onLine = null, extraToolDirs = ["
   });
 }
 
+// Locate the VS Code STM32Cube CMake extension (cube-cmake + cube CLI).
+// The extension prepends these two directories to PATH; `cube-cmake` then forwards
+// to the STM32Cube-provided CMake/Ninja/ARM-GCC bundles, matching VS Code's build.
+function findVsCodeBuildTools() {
+  const extensionsRoots = [
+    ...(process.env.VSCODE_EXTENSIONS ? String(process.env.VSCODE_EXTENSIONS).split(path.delimiter) : []),
+    path.join(os.homedir(), ".vscode", "extensions"),
+    path.join(os.homedir(), ".vscode-insiders", "extensions"),
+    path.join(os.homedir(), ".vscode-server", "extensions"),
+  ].filter(Boolean);
+
+  const findInExtension = (prefix, relCandidates) => {
+    for (const root of extensionsRoots) {
+      let entries = [];
+      try {
+        entries = fs.readdirSync(root, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      const dirs = entries
+        .filter((d) => d.isDirectory() && d.name.startsWith(prefix))
+        .map((d) => path.join(root, d.name))
+        .sort((a, b) => {
+          try { return fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs; } catch { return 0; }
+        });
+      for (const dir of dirs) {
+        for (const rel of relCandidates) {
+          const cand = path.join(dir, rel);
+          if (fs.existsSync(cand)) return cand;
+        }
+      }
+    }
+    return null;
+  };
+
+  const cubeExe = findInExtension("stmicroelectronics.stm32cube-ide-core-", [
+    path.join("resources", "binaries", "win32", "x86_64", "cube.exe"),
+  ]);
+  const cubeCmakeExe = findInExtension("stmicroelectronics.stm32cube-ide-build-cmake-", [
+    path.join("resources", "cube-cmake", "win32", "x86_64", "cube-cmake.exe"),
+  ]);
+  if (!cubeCmakeExe || !cubeExe) return null;
+  return {
+    cubeCmakeExe,
+    cubeExe: cubeExe || null,
+    cubeDir: cubeExe ? path.dirname(cubeExe) : null,
+    cubeCmakeDir: path.dirname(cubeCmakeExe),
+  };
+}
+
+// Run the same build command VS Code's STM32Cube extension uses:
+//   cube-cmake --build <workspace>/build/Debug --
+// Falls back to the configured cmake.exe only when the VS Code extension is absent.
+function runVsCodeBuild(workspaceDir, { fallbackCmakeExe = null, extraToolDirs = [], onLine = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const buildDir = path.join(workspaceDir, "build", "Debug");
+    const vsTools = findVsCodeBuildTools();
+    let builder = "vscode-cube-cmake";
+    let exe = null;
+    let baseArgs = null;
+    const prepend = [];
+
+    if (vsTools) {
+      if (vsTools.cubeDir) prepend.push(vsTools.cubeDir);
+      prepend.push(vsTools.cubeCmakeDir);
+      exe = vsTools.cubeCmakeExe;
+      baseArgs = fs.existsSync(path.join(buildDir, "build.ninja"))
+        ? ["--build", buildDir.replace(/\\/g, "/"), "--"]
+        : ["--preset", "Debug"];
+    } else if (fallbackCmakeExe && fs.existsSync(fallbackCmakeExe)) {
+      builder = "cmake-fallback";
+      if (onLine) onLine("[WARN] 未找到 VS Code STM32Cube 编译扩展，回退到 cmake 直接编译 build/Debug");
+      prepend.push(path.dirname(fallbackCmakeExe), ...(extraToolDirs || []));
+      exe = fallbackCmakeExe;
+      baseArgs = fs.existsSync(path.join(buildDir, "build.ninja"))
+        ? ["--build", buildDir]
+        : ["--preset", "Debug"];
+    } else {
+      return reject(new Error("未找到 VS Code STM32Cube 编译扩展 (cube-cmake / cube.exe)，也未配置本机 cmake.exe。请确认已安装 VS Code 的 STM32CubeIDE 扩展，或在工具链设置中配置 cmake。"));
+    }
+
+    const env = { ...process.env };
+    const validPrepend = prepend.filter((d) => d && fs.existsSync(d));
+    env.PATH = `${validPrepend.join(";")}${validPrepend.length ? ";" : ""}${env.PATH || ""}`;
+
+    const allLines = [];
+    const steps = [];
+    if (!fs.existsSync(path.join(buildDir, "build.ninja"))) steps.push(["--preset", "Debug"]);
+    steps.push(baseArgs[0] === "--preset" ? ["--build", buildDir.replace(/\\/g, "/"), "--"] : baseArgs);
+
+    const runStep = (args) => new Promise((stepResolve, stepReject) => {
+      const proc = spawn(exe, args, { cwd: workspaceDir, env, windowsHide: true });
+      proc.on("error", (err) => stepReject(new Error(`无法启动 VS Code 编译命令 (${exe}): ${err.message}`)));
+      const bufs = { out: "", err: "" };
+      const handle = (key) => (chunk) => {
+        bufs[key] += String(chunk);
+        let nl;
+        while ((nl = bufs[key].indexOf("\n")) >= 0) {
+          const raw = bufs[key].slice(0, nl).replace(/\r$/, "");
+          bufs[key] = bufs[key].slice(nl + 1);
+          if (!raw.trim()) continue;
+          allLines.push(raw);
+          if (onLine) onLine(raw);
+        }
+      };
+      proc.stdout.on("data", handle("out"));
+      proc.stderr.on("data", handle("err"));
+      proc.on("exit", (code) => {
+        for (const rem of [bufs.out.trim(), bufs.err.trim()]) {
+          if (!rem) continue;
+          allLines.push(rem);
+          if (onLine) onLine(rem);
+        }
+        if (code === 0) stepResolve();
+        else stepReject(new Error(`编译失败 (exit=${code}):\n${allLines.slice(-15).join("\n")}`));
+      });
+    });
+
+    (async () => {
+      for (const args of steps) {
+        await runStep(args);
+      }
+      resolve({
+        ok: true,
+        builder,
+        buildDir,
+        command: `${exe} ${steps[steps.length - 1].join(" ")}`,
+        lines: allLines,
+      });
+    })().catch(reject);
+  });
+}
+
 module.exports = {
   CAR_MAP,
   readAllConfig,
+  readGimbalMotorTypes,
+  parseMotorTypeEnum,
   applyPatch,
   listBackups,
   rollbackBackup,
   runCmakeBuild,
+  findVsCodeBuildTools,
+  runVsCodeBuild,
   saveBackup,
 };

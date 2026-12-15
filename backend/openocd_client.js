@@ -5,9 +5,265 @@
 const net = require("net");
 const path = require("path");
 const fs = require("fs");
-const { spawn, execFileSync } = require("child_process");
+const { spawn, execFileSync, spawnSync } = require("child_process");
 
 const TCL_EOF = Buffer.from([0x1a]);
+const SERIAL_BRIDGE_EXE = path.join(__dirname, "..", "bin", "serial_bridge.exe");
+const PNP_QUERY_TIMEOUT_MS = 15000;
+const BRIDGE_PROBE_TIMEOUT_MS = 8000;
+
+// Known USB debug-probe vendors (whole VID) and specific VID:PID pairs.
+// Kept broad so different DAP-Link / CMSIS-DAP / ST-Link / J-Link / WCH-Link boards are recognized.
+const KNOWN_PROBE_VIDS = new Set(["1366", "FAED", "0D28", "C251"]);
+const KNOWN_PROBE_VID_PIDS = new Set([
+  "0483:3748", "0483:374B", "0483:374D", "0483:374E", "0483:374F",
+  "0483:3752", "0483:3753", "0483:3754", "0483:3755", "0483:3757",
+  "1A86:8010", "1A86:8012",
+  "1D50:6017", "1D50:6018",
+  "03EB:2111", "03EB:2141",
+  "1FC9:0090", "1FC9:0143",
+  "2E3C:0001", "0C45:0001", "0416:0001",
+]);
+const PROBE_NAME_RE = /CMSIS[- _]?DAP|DAP[- ]?Link|DAPLink|ST[- ]?Link|J[- ]?Link|WCH[- ]?Link|Horco|Debug[- ]?Probe|SWD|OpenOCD|Black[- ]?Magic|XDS110|FT2232|FT232H|调试器|仿真器/i;
+const PORTS_CLASS_GUID = "4D36E978-E325-11CE-BFC1-08002BE10318";
+const WINUSB_CLASS_GUID = "88BAE032-5A81-49F0-BC3D-A4FF138216D6";
+
+function friendlyProbeLabel(vid, pid, family) {
+  const key = `${vid}:${pid}`;
+  if (key === "FAED:4870") return "Horco CMSIS-DAP v2";
+  if (key === "0D28:0204") return "DAPLink CMSIS-DAP";
+  if (vid === "0483") return "ST-Link";
+  if (vid === "1366") return "J-Link";
+  if (vid === "1A86") return "WCH-Link";
+  if (vid === "C251") return "CMSIS-DAP (Keil)";
+  if (key === "1D50:6017" || key === "1D50:6018") return "CMSIS-DAP";
+  return family.toUpperCase();
+}
+
+const PNP_PS_SCRIPT = [
+  "$ErrorActionPreference = 'SilentlyContinue'",
+  "$devs = $null",
+  "$src = ''",
+  "try { $devs = Get-WmiObject -Class Win32_PnPEntity; if ($devs) { $src = 'wmi' } } catch {}",
+  "if (-not $devs) { try { $devs = Get-CimInstance -ClassName Win32_PnPEntity; if ($devs) { $src = 'cim' } } catch {} }",
+  "if (-not $devs) { try { $devs = Get-PnpDevice -PresentOnly; if ($devs) { $src = 'pnpdevice' } } catch {} }",
+  "if (-not $devs) { throw 'Get-WmiObject / Get-CimInstance / Get-PnpDevice 均无法枚举本机 PnP 设备' }",
+  "$rows = New-Object System.Collections.ArrayList",
+  "foreach ($d in $devs) {",
+  "  $pnp = ''",
+  "  if ($d.PSObject.Properties['PNPDeviceID'] -and $d.PNPDeviceID) { $pnp = [string]$d.PNPDeviceID }",
+  "  elseif ($d.PSObject.Properties['InstanceId'] -and $d.InstanceId) { $pnp = [string]$d.InstanceId }",
+  "  if (-not $pnp) { continue }",
+  "  $name = ''",
+  "  if ($d.PSObject.Properties['Name'] -and $d.Name) { $name = [string]$d.Name }",
+  "  elseif ($d.PSObject.Properties['FriendlyName'] -and $d.FriendlyName) { $name = [string]$d.FriendlyName }",
+  "  $desc = ''",
+  "  if ($d.PSObject.Properties['Description'] -and $d.Description) { $desc = [string]$d.Description }",
+  "  $manu = ''",
+  "  if ($d.PSObject.Properties['Manufacturer'] -and $d.Manufacturer) { $manu = [string]$d.Manufacturer }",
+  "  $svc = ''",
+  "  if ($d.PSObject.Properties['Service'] -and $d.Service) { $svc = [string]$d.Service }",
+  "  $st = ''",
+  "  if ($d.PSObject.Properties['Status'] -and $d.Status) { $st = [string]$d.Status }",
+  "  $guid = ''",
+  "  if ($d.PSObject.Properties['ClassGuid'] -and $d.ClassGuid) { $guid = [string]$d.ClassGuid }",
+  "  $problem = 0",
+  "  if ($d.PSObject.Properties['ConfigManagerErrorCode'] -and $null -ne $d.ConfigManagerErrorCode) { $problem = [int]$d.ConfigManagerErrorCode }",
+  "  [void]$rows.Add([pscustomobject]@{ name = $name; description = $desc; pnpId = $pnp; manufacturer = $manu; service = $svc; status = $st; problem = $problem; classGuid = $guid })",
+  "}",
+  "$payload = [pscustomobject]@{ source = $src; devices = $rows } | ConvertTo-Json -Depth 4 -Compress",
+  "$b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))",
+  "Write-Output ('JFT_PNP_B64:' + $b64)",
+].join("\n");
+
+function _powershellCandidates() {
+  const sysRoot = process.env.SystemRoot || process.env.windir || "C:\\Windows";
+  return [...new Set([
+    path.join(sysRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    path.join(sysRoot, "Sysnative", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    "powershell.exe",
+    "pwsh.exe",
+  ])];
+}
+
+function _runPowerShell(script, timeoutMs = PNP_QUERY_TIMEOUT_MS) {
+  let lastErr = null;
+  for (const exe of _powershellCandidates()) {
+    if (path.isAbsolute(exe) && !fs.existsSync(exe)) continue;
+    try {
+      return String(execFileSync(exe, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
+        encoding: "utf8",
+        timeout: timeoutMs,
+        windowsHide: true,
+        maxBuffer: 16 * 1024 * 1024,
+      }) || "");
+    } catch (e) {
+      lastErr = e;
+      if (e.code === "ENOENT" || e.code === "EACCES") continue;
+      break;
+    }
+  }
+  if (!lastErr) throw new Error("未找到可用的 PowerShell (powershell.exe / pwsh.exe)");
+  const extra = [];
+  if (lastErr.stdout) extra.push("stdout: " + String(lastErr.stdout).slice(-300));
+  if (lastErr.stderr) extra.push("stderr: " + String(lastErr.stderr).slice(-300));
+  throw new Error(lastErr.message + (extra.length ? " | " + extra.join(" | ") : ""));
+}
+
+function classifyProbes(rawDevices) {
+  const devices = Array.isArray(rawDevices) ? rawDevices : [];
+  const parentSerials = new Map();
+  for (const d of devices) {
+    if (!d) continue;
+    const id = String(d.pnpId || d.instanceId || "").trim();
+    const m = id.match(/^USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})\\([^\\&]+)$/i);
+    if (m) parentSerials.set(`${m[1].toUpperCase()}_${m[2].toUpperCase()}`, m[3]);
+  }
+  const rows = [];
+  for (const d of devices) {
+    if (!d) continue;
+    const id = String(d.pnpId || d.instanceId || "").trim();
+    const m = id.match(/^(USB|HID)\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})(?:&MI_[0-9A-F]{2})?\\(.+)$/i);
+    if (!m) continue;
+    const vid = m[2].toUpperCase();
+    const pid = m[3].toUpperCase();
+    const inst = m[4];
+    const name = String(d.name || d.friendlyName || d.description || "").trim();
+    const description = String(d.description || "").trim();
+    const manufacturer = String(d.manufacturer || "").trim();
+    const service = String(d.service || "").trim();
+    const status = String(d.status || "").trim();
+    const classGuid = String(d.classGuid || "").trim().replace(/^\{|\}$/g, "").toUpperCase();
+    const problem = Number(d.problem || 0) || 0;
+    if (classGuid === PORTS_CLASS_GUID) continue; // CDC COM port child of composite probe
+    const known = KNOWN_PROBE_VIDS.has(vid) || KNOWN_PROBE_VID_PIDS.has(`${vid}:${pid}`);
+    const hay = `${name} ${description} ${manufacturer}`;
+    if (!known && !PROBE_NAME_RE.test(hay)) continue;
+    const family = vid === "1366" ? "jlink" : vid === "0483" ? "stlink" : "cmsis-dap";
+    const serialHint = !inst.includes("&") ? inst : (parentSerials.get(`${vid}_${pid}`) || "");
+    const genericName = /^(USB (Input Device|输入设备|设备|复合设备)|未知设备|USB Composite Device|HID-compliant|HID 设备|HID 标准)/i.test(name);
+    const displayName = name && !genericName ? name : `${friendlyProbeLabel(vid, pid, family)} (${vid}:${pid})`;
+    let score = 0;
+    if (/CMSIS[- _]?DAP|DAP[- ]?Link|DAPLink/i.test(hay)) score += 60;
+    if (/Horco|ST[- ]?Link|J[- ]?Link|WCH[- ]?Link|Debug[- ]?Probe|CMSIS/i.test(hay)) score += 25;
+    if (/v2|WinUSB/i.test(name) || classGuid === WINUSB_CLASS_GUID) score += 30;
+    if (/WinUSB|libusbK|libusb0/i.test(service) || /WinUsb/i.test(manufacturer)) score += 20;
+    if (!/Composite|复合设备/i.test(`${name} ${description}`)) score += 10;
+    if (!/^(USB (Input Device|输入设备|设备)|HID-compliant|HID 设备|未知设备)/i.test(name)) score += 8;
+    if (serialHint) score += 5;
+    rows.push({
+      family,
+      vid,
+      pid,
+      name: displayName,
+      description,
+      manufacturer,
+      service,
+      status,
+      problem,
+      className: classGuid,
+      instanceId: id,
+      serialHint,
+      score,
+    });
+  }
+  const map = new Map();
+  for (const p of rows) {
+    const key = `${p.family}:${p.vid}:${p.pid}:${p.serialHint || "noserial"}`;
+    const prev = map.get(key);
+    if (!prev || p.score > prev.score) map.set(key, p);
+  }
+  return [...map.values()]
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    .map(({ score, ...p }) => p);
+}
+
+function _listPnpViaBridge() {
+  if (!fs.existsSync(SERIAL_BRIDGE_EXE)) return null;
+  const res = spawnSync(SERIAL_BRIDGE_EXE, [], {
+    input: JSON.stringify({ id: 1, cmd: "probes" }) + "\n",
+    encoding: "utf8",
+    timeout: BRIDGE_PROBE_TIMEOUT_MS,
+    windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (res.error) throw new Error(`serial_bridge 启动失败: ${res.error.message}`);
+  const lines = String(res.stdout || "").replace(/^\uFEFF/, "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  for (const line of lines) {
+    let msg;
+    try {
+      msg = JSON.parse(line.replace(/^\uFEFF/, ""));
+    } catch {
+      continue;
+    }
+    if (!msg) continue;
+    if (msg.ok === true && Array.isArray(msg.result)) return { devices: msg.result, source: "serial_bridge" };
+    if (msg.ok === false) {
+      const err = String(msg.error || "serial_bridge probes 失败");
+      if (/未知指令/.test(err)) return null; // old binary without "probes" command -> fallback to PowerShell
+      throw new Error(err);
+    }
+  }
+  return null;
+}
+
+function _listPnpViaPowerShell() {
+  const out = _runPowerShell(PNP_PS_SCRIPT, PNP_QUERY_TIMEOUT_MS);
+  const text = String(out || "").replace(/^\uFEFF/, "");
+  const m = text.match(/JFT_PNP_B64:([A-Za-z0-9+/=]+)/);
+  if (!m) throw new Error(`PowerShell 设备枚举输出无法解析: ${text.slice(0, 200)}`);
+  const payload = JSON.parse(Buffer.from(m[1], "base64").toString("utf8"));
+  const raw = payload && payload.devices;
+  const devices = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+  return { devices, source: "powershell-" + ((payload && payload.source) || "wmi") };
+}
+
+function scanProbes() {
+  const startedAt = Date.now();
+  const attempts = [];
+  try {
+    const nat = _listPnpViaBridge();
+    if (nat && nat.devices.length > 0) {
+      return {
+        probes: classifyProbes(nat.devices),
+        source: nat.source,
+        error: null,
+        attempts,
+        elapsedMs: Date.now() - startedAt,
+        scannedAt: Date.now(),
+      };
+    }
+    if (nat) attempts.push({ source: "serial_bridge", error: "未枚举到 USB/HID 设备，尝试 PowerShell 回退" });
+    else attempts.push({ source: "serial_bridge", error: "未找到新版 serial_bridge.exe 或旧版不支持 probes，回退 PowerShell" });
+  } catch (e) {
+    attempts.push({ source: "serial_bridge", error: e.message });
+  }
+  try {
+    const ps = _listPnpViaPowerShell();
+    return {
+      probes: classifyProbes(ps.devices),
+      source: ps.source,
+      error: null,
+      attempts,
+      elapsedMs: Date.now() - startedAt,
+      scannedAt: Date.now(),
+    };
+  } catch (e) {
+    attempts.push({ source: "powershell", error: e.message });
+  }
+  return {
+    probes: [],
+    source: "none",
+    error: attempts.map((a) => `${a.source}: ${a.error}`).join(" | ") || "未知错误",
+    attempts,
+    elapsedMs: Date.now() - startedAt,
+    scannedAt: Date.now(),
+  };
+}
+
+function listProbes() {
+  return scanProbes().probes;
+}
 
 function findFreePort(start = 6666) {
   return new Promise((resolve, reject) => {
@@ -23,76 +279,9 @@ function findFreePort(start = 6666) {
   });
 }
 
-function listProbes() {
-  const ps = `
-$OutputEncoding = [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$all = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue
-$parentSerials = @{}
-foreach ($p in $all) {
-  if ($p.InstanceId -match '^USB\\\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})\\\\([^\\\\&]+)$') {
-    $parentSerials["$($Matches[1])_$($Matches[2])"] = $Matches[3]
-  }
-}
-$devs = $all | Where-Object {
-  $_.InstanceId -match '^(USB|HID)\\\\VID_(0D28&PID_0204|FAED&PID_4870|C251&PID_(F001|F002|2722|2750)|0483&PID_374[48BDEF]|0483&PID_375[23457]|1366&PID_[0-9A-F]{4})' -or
-  $_.FriendlyName -match 'CMSIS[- _]?DAP|DAPLink|ST[- ]?Link|J[- ]?Link|Horco|WCH[- ]?Link'
-}
-$rows = @()
-foreach ($d in $devs) {
-  if ($d.InstanceId -notmatch '^(USB|HID)\\\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})(?:&MI_[0-9A-F]{2})?\\\\(.+)$') { continue }
-  if ($d.Class -eq 'Ports') { continue } # skip CDC COM port child of composite probe
-  $vid = $Matches[2]; $pidCode = $Matches[3]; $inst = $Matches[4]
-  $fam = if ($vid -eq '1366') { 'jlink' } elseif ($vid -eq '0483') { 'stlink' } else { 'cmsis-dap' }
-  $pk = $vid + '_' + $pidCode
-  $ser = if ($inst -notmatch '&') { $inst } elseif ($parentSerials.ContainsKey($pk)) { $parentSerials[$pk] } else { '' }
-  $rows += [pscustomobject]@{
-    family = $fam
-    vid = $vid
-    pid = $pidCode
-    name = $d.FriendlyName
-    className = $d.Class
-    instanceId = $d.InstanceId
-    serialHint = $ser
-  }
-}
-$rows | ConvertTo-Json -Compress
-`;
-  try {
-    const out = execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], {
-      encoding: "utf8",
-      timeout: 5000,
-    }).trim();
-    if (!out) return [];
-    const parsed = JSON.parse(out);
-    const arr = Array.isArray(parsed) ? parsed : [parsed];
-    // Deduplicate composite probe interfaces, strongly preferring WinUSB CMSIS-DAP v2 / USBDevice over HID / Composite wrapper
-    const score = (p) => {
-      let s = 0;
-      if (/v2|WinUSB/i.test(p.name) || p.className === "USBDevice") s += 40;
-      if (/CMSIS|DAPLink|ST-Link|J-Link/i.test(p.name)) s += 20;
-      if (!/Composite/i.test(p.name)) s += 10;
-      if (p.serialHint) s += 5;
-      return s;
-    };
-    const map = new Map();
-    for (const p of arr) {
-      const key = `${p.family}:${p.vid}:${p.pid}:${p.serialHint || p.name}`;
-      if (!map.has(key) || score(p) > score(map.get(key))) {
-        map.set(key, p);
-      }
-    }
-    return [...map.values()];
-  } catch (e) {
-    return [];
-  }
-}
-
 function listOpenOcdProcesses() {
   try {
-    const out = execFileSync("powershell.exe", [
-      "-NoProfile", "-Command",
-      "Get-Process openocd -ErrorAction SilentlyContinue | Select-Object Id, Path, StartTime | ConvertTo-Json -Compress",
-    ], { encoding: "utf8", timeout: 3000 }).trim();
+    const out = _runPowerShell("Get-Process openocd -ErrorAction SilentlyContinue | Select-Object Id, Path, StartTime | ConvertTo-Json -Compress", 8000).trim();
     if (!out) return [];
     const parsed = JSON.parse(out);
     return Array.isArray(parsed) ? parsed : [parsed];
@@ -103,10 +292,7 @@ function listOpenOcdProcesses() {
 
 function killAllOpenOcd() {
   try {
-    execFileSync("powershell.exe", [
-      "-NoProfile", "-Command",
-      "Get-Process openocd -ErrorAction SilentlyContinue | Stop-Process -Force",
-    ], { encoding: "utf8", timeout: 4000 });
+    _runPowerShell("Get-Process openocd -ErrorAction SilentlyContinue | Stop-Process -Force", 8000);
     return true;
   } catch {
     return false;
@@ -531,6 +717,9 @@ class OpenOcdSession {
 
 module.exports = {
   listProbes,
+  scanProbes,
+  classifyProbes,
+  _listPnpViaPowerShell,
   listOpenOcdProcesses,
   killAllOpenOcd,
   OpenOcdSession,

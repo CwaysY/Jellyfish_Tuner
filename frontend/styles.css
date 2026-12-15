@@ -463,9 +463,18 @@ canvas { width: 100%; background: var(--bg-well); border: 1px solid var(--border
 }
 .motor-card.is-fault { border-color: var(--red); background: rgba(255, 30, 56, 0.07); }
 .motor-card.is-warn { border-color: var(--gold); background: rgba(214, 160, 75, 0.06); }
+.motor-card.is-empty-type { border-color: rgba(214, 160, 75, 0.72); border-style: dashed; background: rgba(214, 160, 75, 0.05); }
 .motor-card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .motor-name { font-weight: 700; font-size: 0.93rem; color: #f8fafc; }
+.motor-name.is-empty { color: var(--gold); }
 .motor-meta-line { font-family: var(--mono); font-size: 0.82rem; color: var(--text-dim); }
+.motor-type-tag {
+  display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 3px;
+  font-size: 0.75rem; font-weight: 600; vertical-align: middle;
+}
+.motor-type-tag.is-empty { color: #fde68a; background: rgba(214, 160, 75, 0.16); border: 1px solid rgba(214, 160, 75, 0.45); }
+.motor-type-tag.is-set { color: #93c5fd; background: rgba(56, 189, 248, 0.10); border: 1px solid rgba(56, 189, 248, 0.30); }
+.motor-type-tag.is-mismatch { color: #fda4af; background: rgba(255, 30, 56, 0.14); border: 1px solid rgba(255, 30, 56, 0.42); }
 .motor-kv { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font-size: 0.86rem; }
 .motor-kv-item { display: flex; justify-content: space-between; gap: 6px; border-bottom: 1px solid #181c26; padding: 2px 0; }
 .motor-kv-item span { color: var(--text-dim); white-space: nowrap; }

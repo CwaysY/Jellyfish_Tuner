@@ -75,6 +75,52 @@ namespace JellyfishSerialBridge
             return list;
         }
 
+        // Enumerate present USB/HID PnP devices via WMI so the host can discover
+        // debug probes locally without depending on PowerShell/Get-PnpDevice.
+        private static List<Dictionary<string, object>> ListPnpDevices()
+        {
+            var list = new List<Dictionary<string, object>>();
+            try
+            {
+                using (var searcher = new ManagementObjectSearcher(
+                    "SELECT Name, Description, PNPDeviceID, Manufacturer, Service, Status, ConfigManagerErrorCode, ClassGuid FROM Win32_PnPEntity"))
+                {
+                    foreach (ManagementObject obj in searcher.Get())
+                    {
+                        string pnp = Convert.ToString(obj["PNPDeviceID"]) ?? "";
+                        if (pnp.Length == 0) continue;
+                        if (!pnp.StartsWith("USB\\", StringComparison.OrdinalIgnoreCase) &&
+                            !pnp.StartsWith("HID\\", StringComparison.OrdinalIgnoreCase)) continue;
+
+                        int problem = 0;
+                        try
+                        {
+                            object p = obj["ConfigManagerErrorCode"];
+                            if (p != null) problem = Convert.ToInt32(p);
+                        }
+                        catch { }
+
+                        list.Add(new Dictionary<string, object>
+                        {
+                            { "name", Convert.ToString(obj["Name"]) ?? "" },
+                            { "description", Convert.ToString(obj["Description"]) ?? "" },
+                            { "pnpId", pnp },
+                            { "manufacturer", Convert.ToString(obj["Manufacturer"]) ?? "" },
+                            { "service", Convert.ToString(obj["Service"]) ?? "" },
+                            { "status", Convert.ToString(obj["Status"]) ?? "" },
+                            { "problem", problem },
+                            { "classGuid", Convert.ToString(obj["ClassGuid"]) ?? "" }
+                        });
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException("WMI 枚举 PnP 设备失败: " + ex.Message);
+            }
+            return list;
+        }
+
         private static void ClosePort()
         {
             _reading = false;
@@ -156,6 +202,10 @@ namespace JellyfishSerialBridge
                     if (cmd == "list")
                     {
                         Emit(new Dictionary<string, object> { { "id", idObj }, { "ok", true }, { "result", ListComPorts() } });
+                    }
+                    else if (cmd == "probes")
+                    {
+                        Emit(new Dictionary<string, object> { { "id", idObj }, { "ok", true }, { "result", ListPnpDevices() } });
                     }
                     else if (cmd == "open")
                     {

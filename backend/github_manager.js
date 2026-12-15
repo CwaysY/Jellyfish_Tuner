@@ -111,6 +111,22 @@ function parseGithubRepoFromUrl(remoteUrl) {
   return null;
 }
 
+function parseRepoWebInfo(remoteUrl) {
+  const s = String(remoteUrl || "").trim();
+  let m = /^https?:\/\/(?:[^@]+@)?(github\.com|gitee\.com)\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(s);
+  if (!m) return null;
+  const host = m[1].toLowerCase();
+  const provider = host.includes("gitee") ? "gitee" : "github";
+  return {
+    provider,
+    host,
+    owner: m[2],
+    repo: m[3],
+    fullName: `${m[2]}/${m[3]}`,
+    webUrl: `https://${host}/${m[2]}/${m[3]}`,
+  };
+}
+
 /**
  * Compute pixel-exact per-row lane layout for GitLens-style SVG Commit Graph.
  * Every row produces self-contained topEdges (from previous row's outLanes -> node)
@@ -440,6 +456,7 @@ class GitHubGitManager {
       originUrl = r.stdout.trim();
     } catch {}
     const gh = parseGithubRepoFromUrl(originUrl);
+    const repoWeb = parseRepoWebInfo(originUrl);
     return {
       workspaceDir: ws,
       hostDir,
@@ -447,6 +464,8 @@ class GitHubGitManager {
       hostBranch: HOST_BRANCH,
       originUrl,
       githubRepoFullName: gh ? gh.fullName : null,
+      repoWebUrl: repoWeb ? repoWeb.webUrl : null,
+      repoProvider: repoWeb ? repoWeb.provider : null,
     };
   }
 
@@ -466,6 +485,10 @@ class GitHubGitManager {
       if (m[3] === "fetch") entry.fetchUrl = m[2];
       else entry.pushUrl = m[2];
       entry.github = parseGithubRepoFromUrl(entry.fetchUrl || entry.pushUrl);
+    }
+    for (const entry of remotesMap.values()) {
+      entry.repo = parseRepoWebInfo(entry.fetchUrl || entry.pushUrl);
+      entry.webUrl = entry.repo ? entry.repo.webUrl : "";
     }
     const remotes = [...remotesMap.values()];
 
@@ -1226,5 +1249,6 @@ class GitHubGitManager {
 module.exports = {
   GitHubGitManager,
   parseGithubRepoFromUrl,
+  parseRepoWebInfo,
   computeCommitGraphLayout,
 };

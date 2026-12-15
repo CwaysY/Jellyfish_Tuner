@@ -6,15 +6,87 @@ const fs = require("fs");
 const path = require("path");
 const { execFile } = require("child_process");
 const { inspectElf, decodeFwIdentity } = require("./elf_inspector");
-const { OpenOcdSession, listProbes, listOpenOcdProcesses, killAllOpenOcd } = require("./openocd_client");
+const { OpenOcdSession, scanProbes, listOpenOcdProcesses, killAllOpenOcd } = require("./openocd_client");
 const configMgr = require("./config_manager");
 const toolchainMgr = require("./toolchain_manager");
+
+const HOST_FIRMWARE_DIR = path.resolve(__dirname, "..", "data", "firmware");
+
+function boardCacheKey(boardName) {
+  const b = String(boardName || "").trim().toUpperCase();
+  if (b === "GIMBAL") return "gimbal";
+  if (b === "CHASSIS") return "chassis";
+  if (b === "ONE") return "one";
+  return b ? b.toLowerCase().replace(/[^a-z0-9_-]/g, "_") : "unknown";
+}
+
+function resolveSavedElfPath(boardName, rootDir = HOST_FIRMWARE_DIR) {
+  const key = boardCacheKey(boardName);
+  const dir = path.join(rootDir, key);
+  const preferred = path.join(dir, "basic_framework.elf.elf");
+  if (fs.existsSync(preferred)) return preferred;
+  try {
+    const files = fs.readdirSync(dir).filter((f) => /\.elf(?:\.elf)?$/i.test(f));
+    if (files.length) {
+      files.sort((a, b) => fs.statSync(path.join(dir, b)).mtimeMs - fs.statSync(path.join(dir, a)).mtimeMs);
+      return path.join(dir, files[0]);
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+function readFirmwareManifest(rootDir = HOST_FIRMWARE_DIR) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(rootDir, "manifest.json"), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function saveLastFlashedElf(elfPath, elfInfo, rootDir = HOST_FIRMWARE_DIR) {
+  if (!elfPath || !fs.existsSync(elfPath)) throw new Error(`待保存 ELF 不存在: ${elfPath}`);
+  const identity = (elfInfo && elfInfo.fwIdentity) || null;
+  const board = identity && identity.boardName;
+  const key = boardCacheKey(board);
+  if (!board || key === "unknown") throw new Error("无法从 ELF 身份识别板型，未保存上次烧录 ELF");
+  const dir = path.join(rootDir, key);
+  fs.mkdirSync(dir, { recursive: true });
+  const dest = path.join(dir, "basic_framework.elf.elf");
+  fs.copyFileSync(elfPath, dest);
+  const manifest = readFirmwareManifest(rootDir);
+  const meta = {
+    board,
+    car: identity.carName || null,
+    sha256: (elfInfo && elfInfo.sha256) || null,
+    identityDate: identity.date || null,
+    identityTime: identity.time || null,
+    savedAt: new Date().toISOString(),
+    sourcePath: elfPath,
+    file: `${key}/basic_framework.elf.elf`,
+    size: fs.statSync(dest).size,
+  };
+  manifest[key] = meta;
+  fs.writeFileSync(path.join(rootDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
+  return { path: dest, meta };
+}
 
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const LEG_NAMES = ["LF", "LB", "RB", "RF"];
 const GIMBAL_MODES = { 0: "GIMBAL_ZERO_FORCE", 1: "GIMBAL_FREE_MODE", 2: "GIMBAL_GYRO_MODE" };
 const CHASSIS_MODES = { 0: "CHASSIS_ZERO_FORCE", 1: "CHASSIS_FOLLOW_GIMBAL_YAW", 2: "CHASSIS_ROTATE", 3: "CHASSIS_NO_FOLLOW" };
+const DEFAULT_MOTOR_TYPE_NAMES = {
+  0: "MOTOR_TYPE_NONE",
+  1: "GM6020_VOLTAGE",
+  2: "GM6020_CURRENT",
+  3: "M3508",
+  4: "M2006",
+  5: "LK9025",
+  6: "HT04",
+  7: "DM8009",
+  8: "DM4310",
+  9: "DM4340",
+};
 
 const DM_STATE_TEXT = {
   0x00: "失能",
@@ -38,7 +110,14 @@ function decodeCanEsrWord(esr) {
   return { raw: u, tec, rec, lec, lecName: lecNames[lec] || String(lec), boff: (u >>> 2) & 1, epvf: (u >>> 1) & 1, ewgf: u & 1 };
 }
 
-function buildMotorsSnapshot(raw, motorMeta = {}, ptrs = {}, board = "GIMBAL") {
+function decodeMotorTypeEnum(val, enumByValue = null) {
+  if (!Number.isInteger(val)) return null;
+  const tbl = enumByValue || DEFAULT_MOTOR_TYPE_NAMES;
+  return tbl[val] || `#${val}`;
+}
+
+function buildMotorsSnapshot(raw, motorMeta = {}, ptrs = {}, board = "GIMBAL", gimbalMotors = null) {
+  const enumByValue = gimbalMotors?.motorEnumByValue || DEFAULT_MOTOR_TYPE_NAMES;
   const mkDm = (key, label, ptr, extra = {}) => {
     const meta = motorMeta[key] || {};
     const ready = isSramAddr(ptr);
@@ -46,15 +125,60 @@ function buildMotorsSnapshot(raw, motorMeta = {}, ptrs = {}, board = "GIMBAL") {
     const dTemp = raw[`${key}.daemon_temp`];
     const hasD = Number.isInteger(dTemp);
     const online = ready ? (hasD ? dTemp > 0 : (state !== undefined && state !== 0x0d)) : false;
+    const mcuTypeCode = raw[`${key}.motor_type`] ?? meta.motorType ?? null;
+    const mcuMotorType = Number.isInteger(mcuTypeCode) ? decodeMotorTypeEnum(mcuTypeCode, enumByValue) : null;
+    const axisCode = (gimbalMotors && gimbalMotors.exists)
+      ? (key === "yawMotor" ? gimbalMotors.yaw : key === "pitchMotor" ? gimbalMotors.pitch : null)
+      : null;
+    let motorTypeName = extra.motorTypeName ?? null;
+    let motorTypeEmpty = Boolean(extra.motorTypeEmpty);
+    let motorTypeEmptyReason = extra.motorTypeEmptyReason ?? null;
+    let motorTypeRaw = extra.motorTypeRaw ?? "";
+    let finalLabel = label;
+
+    if (key === "yawMotor" || key === "pitchMotor") {
+      const axisTitle = key === "yawMotor" ? "Yaw 轴" : "Pitch 轴";
+      if (axisCode) {
+        motorTypeEmpty = Boolean(axisCode.empty);
+        motorTypeEmptyReason = axisCode.emptyReason || null;
+        motorTypeRaw = axisCode.raw || "";
+        motorTypeName = motorTypeEmpty ? null : axisCode.type;
+        finalLabel = motorTypeEmpty ? `${axisTitle} (空 · 未填写)` : `${axisTitle} (${motorTypeName})`;
+      } else if (mcuMotorType) {
+        motorTypeEmpty = mcuTypeCode === 0;
+        motorTypeEmptyReason = motorTypeEmpty ? "MOTOR_TYPE_NONE" : null;
+        motorTypeName = motorTypeEmpty ? null : mcuMotorType;
+        finalLabel = motorTypeEmpty ? `${axisTitle} (空 · 未填写)` : `${axisTitle} (${motorTypeName})`;
+      } else {
+        motorTypeEmpty = true;
+        motorTypeEmptyReason = "uninitialized";
+        motorTypeName = null;
+        finalLabel = `${axisTitle} (空 · 未填写)`;
+      }
+    }
+
+    const motorTypeMismatch = Boolean(
+      ready &&
+      mcuMotorType &&
+      ((motorTypeEmpty && mcuTypeCode !== 0) || (!motorTypeEmpty && motorTypeName && mcuMotorType !== motorTypeName))
+    );
+
     return {
       key,
-      label,
+      label: finalLabel,
       kind: "dm",
       ready,
       bus: meta.bus || "--",
       txId: meta.txId ?? null,
       rxId: meta.rxId ?? null,
       id: raw[`${key}.id`],
+      motorTypeName,
+      motorTypeEmpty,
+      motorTypeEmptyReason,
+      motorTypeRaw,
+      mcuMotorType,
+      mcuMotorTypeCode: mcuTypeCode,
+      motorTypeMismatch,
       state,
       stateText: state !== undefined ? (DM_STATE_TEXT[state] || `0x${state.toString(16)}`) : "--",
       stopFlag: raw[`${key}.stop_flag`],
@@ -451,9 +575,129 @@ class TunerEngine extends EventEmitter {
     this.pollBusy = false;
     this.estopActive = false;
     this.activeTask = null;
-    this.cachedProbes = listProbes();
-    this.cachedOpenOcdProcs = listOpenOcdProcesses();
+    this.probeScan = null;
+    this.cachedProbes = [];
+    this.cachedOpenOcdProcs = [];
+    this.refreshHardwareInventory();
     this._connChain = Promise.resolve();
+    this._wsWatchers = [];
+    this._wsStatTimer = null;
+    this._wsDebounceTimer = null;
+    this._lastGimbalMotorsSig = "";
+    this._lastGimbalSourceMtimes = "";
+    this._cachedGimbalMotors = null;
+    this._setupWorkspaceWatch();
+  }
+
+  _getGimbalMotorConfig(force = false) {
+    if (!force && this._cachedGimbalMotors) return this._cachedGimbalMotors;
+    try {
+      const gm = configMgr.readGimbalMotorTypes(this.config.workspaceDir, this.config.activeCar || "SENTRY");
+      this._cachedGimbalMotors = gm;
+      return gm;
+    } catch {
+      return null;
+    }
+  }
+
+  _gimbalWatchMtimes() {
+    const ws = this.config.workspaceDir;
+    if (!ws) return "";
+    const targets = [
+      path.join(ws, "application", "gimbal", "gimbal.c"),
+      path.join(ws, "modules", "motor", "motor_def.h"),
+      path.join(ws, "application", "robot_param.h"),
+    ];
+    return targets.map((p) => {
+      try {
+        const st = fs.statSync(p);
+        return `${st.mtimeMs}:${st.size}`;
+      } catch {
+        return "missing";
+      }
+    }).join("|");
+  }
+
+  _checkGimbalSourceChanged(emitOnChange = true) {
+    const gm = this._getGimbalMotorConfig(true);
+    const sig = gm ? JSON.stringify({
+      exists: gm.exists,
+      yaw: gm.yaw,
+      pitch: gm.pitch,
+      enumByValue: gm.motorEnumByValue,
+    }) : "null";
+    this._lastGimbalSourceMtimes = this._gimbalWatchMtimes();
+    if (sig !== this._lastGimbalMotorsSig) {
+      const hadPrev = this._lastGimbalMotorsSig !== "";
+      this._lastGimbalMotorsSig = sig;
+      if (emitOnChange && hadPrev) {
+        this.emit("status", this.getStatus());
+      }
+      return true;
+    }
+    return false;
+  }
+
+  _setupWorkspaceWatch() {
+    this._closeWorkspaceWatch();
+    const ws = this.config.workspaceDir;
+    if (!ws) return;
+    this._checkGimbalSourceChanged(false);
+
+    const scheduleCheck = () => {
+      if (this._wsDebounceTimer) clearTimeout(this._wsDebounceTimer);
+      this._wsDebounceTimer = setTimeout(() => {
+        this._wsDebounceTimer = null;
+        this._checkGimbalSourceChanged(true);
+      }, 75);
+      if (typeof this._wsDebounceTimer.unref === "function") this._wsDebounceTimer.unref();
+    };
+
+    const watchDirs = [
+      { dir: path.join(ws, "application", "gimbal"), files: new Set(["gimbal.c"]) },
+      { dir: path.join(ws, "modules", "motor"), files: new Set(["motor_def.h"]) },
+      { dir: path.join(ws, "application"), files: new Set(["robot_param.h"]) },
+    ];
+    for (const entry of watchDirs) {
+      try {
+        if (!fs.existsSync(entry.dir)) continue;
+        const w = fs.watch(entry.dir, { persistent: false }, (_ev, filename) => {
+          const fname = filename ? String(filename).toLowerCase() : "";
+          if (!fname || entry.files.has(fname)) scheduleCheck();
+        });
+        w.on("error", () => {});
+        this._wsWatchers.push(w);
+      } catch { /* ignore watch errors */ }
+    }
+
+    // Fallback mtime stat check in case an editor atomic-swap bypasses ReadDirectoryChangesW
+    this._wsStatTimer = setInterval(() => {
+      const curMtimes = this._gimbalWatchMtimes();
+      if (curMtimes !== this._lastGimbalSourceMtimes) {
+        this._checkGimbalSourceChanged(true);
+      }
+    }, 650);
+    if (typeof this._wsStatTimer.unref === "function") this._wsStatTimer.unref();
+  }
+
+  _closeWorkspaceWatch() {
+    for (const w of this._wsWatchers || []) {
+      try { w.close(); } catch {}
+    }
+    this._wsWatchers = [];
+    if (this._wsStatTimer) {
+      clearInterval(this._wsStatTimer);
+      this._wsStatTimer = null;
+    }
+    if (this._wsDebounceTimer) {
+      clearTimeout(this._wsDebounceTimer);
+      this._wsDebounceTimer = null;
+    }
+  }
+
+  dispose() {
+    this._closeWorkspaceWatch();
+    this.stopPolling();
   }
 
   _clearRuntimeState() {
@@ -483,17 +727,24 @@ class TunerEngine extends EventEmitter {
   }
 
   refreshHardwareInventory() {
-    this.cachedProbes = listProbes();
+    this.probeScan = scanProbes();
+    this.cachedProbes = this.probeScan.probes;
     this.cachedOpenOcdProcs = listOpenOcdProcesses();
-    return { probes: this.cachedProbes, openocdProcesses: this.cachedOpenOcdProcs };
+    return { probes: this.cachedProbes, openocdProcesses: this.cachedOpenOcdProcs, probeScan: this.probeScan };
   }
 
   saveConfig(next) {
+    const prevWs = this.config.workspaceDir;
+    const prevCar = this.config.activeCar;
     this.config = { ...this.config, ...next };
     if (this.session && this.config.openocdExe) {
       this.session.openocdExe = this.config.openocdExe;
     }
     fs.writeFileSync(this.configPath, JSON.stringify(this.config, null, 2), "utf8");
+    if (this.config.workspaceDir !== prevWs || this.config.activeCar !== prevCar) {
+      this._lastGimbalMotorsSig = "";
+      this._setupWorkspaceWatch();
+    }
   }
 
   _log(text, level = "info") {
@@ -513,27 +764,56 @@ class TunerEngine extends EventEmitter {
     };
   }
 
+  _resolveElfPath() {
+    const configured = this.config.elfPath || "";
+    if (configured && fs.existsSync(configured)) return { path: configured, source: "workspace" };
+    const board = this.config.activeBoard || "GIMBAL";
+    const saved = resolveSavedElfPath(board, this.config.firmwareCacheDir || HOST_FIRMWARE_DIR);
+    if (saved) return { path: saved, source: "saved" };
+    return { path: configured, source: "missing" };
+  }
+
   refreshElf() {
-    if (!fs.existsSync(this.config.elfPath)) {
+    const resolved = this._resolveElfPath();
+    this.elfResolvedPath = resolved.path;
+    this.elfSource = resolved.source;
+    if (!resolved.path || !fs.existsSync(resolved.path)) {
       this.elfInfo = null;
       return null;
     }
     const tools = this._resolvedToolsConfig();
-    if (!fs.existsSync(tools.armNmExe) || !fs.existsSync(tools.armGdbExe)) {
-      throw new Error("缺少 ARM ELF 解析工具 (arm-none-eabi-nm / arm-none-eabi-gdb)，请在【工具链检测与配置】中选择工具链文件夹。");
+    try {
+      this.elfInfo = inspectElf(resolved.path, tools);
+      return this.elfInfo;
+    } catch (e) {
+      if (!fs.existsSync(tools.armNmExe) || !fs.existsSync(tools.armGdbExe)) {
+        throw new Error("缺少 ARM ELF 解析工具 (arm-none-eabi-nm / arm-none-eabi-gdb)，且该 ELF 没有预解析缓存；请在【工具链检测与配置】中选择工具链文件夹。");
+      }
+      throw e;
     }
-    this.elfInfo = inspectElf(this.config.elfPath, tools);
-    return this.elfInfo;
   }
 
   getStatus() {
     let parsedCfg = null;
+    const gimbalMotors = this._getGimbalMotorConfig(true);
     try {
       parsedCfg = configMgr.readAllConfig(this.config.workspaceDir, this.config.activeCar || "SENTRY");
-    } catch { /* ignore */ }
+      if (parsedCfg && !parsedCfg.gimbalMotors && gimbalMotors) parsedCfg.gimbalMotors = gimbalMotors;
+    } catch {
+      if (gimbalMotors) parsedCfg = { gimbalMotors };
+    }
+    if (gimbalMotors) {
+      this._lastGimbalMotorsSig = JSON.stringify({
+        exists: gimbalMotors.exists,
+        yaw: gimbalMotors.yaw,
+        pitch: gimbalMotors.pitch,
+        enumByValue: gimbalMotors.motorEnumByValue,
+      });
+    }
     return {
       connected: this.connected,
       config: this.config,
+      elfSource: this.elfSource || null,
       elfInfo: this.elfInfo ? {
         elfPath: this.elfInfo.elfPath,
         sha256: this.elfInfo.sha256,
@@ -553,6 +833,13 @@ class TunerEngine extends EventEmitter {
       pitchLimitState: this.pitchLimitState,
       workspaceConfig: parsedCfg,
       probes: this.cachedProbes,
+      probeScan: this.probeScan ? {
+        source: this.probeScan.source,
+        error: this.probeScan.error,
+        attempts: this.probeScan.attempts,
+        elapsedMs: this.probeScan.elapsedMs,
+        scannedAt: this.probeScan.scannedAt,
+      } : null,
       openocdProcesses: this.cachedOpenOcdProcs,
     };
   }
@@ -571,7 +858,7 @@ class TunerEngine extends EventEmitter {
       throw new Error("未找到 OpenOCD (openocd.exe)，请先在【工具链检测与配置】中选择工具链文件夹。");
     }
     this.refreshElf();
-    if (!this.elfInfo) throw new Error(`找不到 ELF 文件: ${this.config.elfPath}`);
+    if (!this.elfInfo) throw new Error(`找不到 ELF 文件: ${this.elfResolvedPath || this.config.elfPath}（也未在上位机 data/firmware 中找到上次烧录缓存）`);
 
     this.refreshHardwareInventory();
     const procs = this.cachedOpenOcdProcs;
@@ -666,17 +953,25 @@ class TunerEngine extends EventEmitter {
       this.refreshElf();
       this.refreshHardwareInventory();
       const useProbe = probe || (this.cachedProbes.length === 1 ? this.cachedProbes[0] : null);
-      const res = await this.session.flashElf(this.config.elfPath, {
+      const flashPath = (this.elfInfo && this.elfInfo.elfPath) || this._resolveElfPath().path;
+      const res = await this.session.flashElf(flashPath, {
         probe: useProbe,
         speedKhz,
         transport,
         onProgress,
       });
+      let savedElf = null;
+      try {
+        savedElf = saveLastFlashedElf(flashPath, this.elfInfo, this.config.firmwareCacheDir || HOST_FIRMWARE_DIR);
+        this._log(`已保存上次烧录的 ${savedElf.meta.board} 板 ELF 到上位机目录: ${savedElf.path}`);
+      } catch (saveErr) {
+        this._log(`保存上次烧录 ELF 失败: ${saveErr.message}`, "warn");
+      }
       if (reconnect) {
         await sleep(600); // give STM32 RobotInit time before SWD reconnect
         await this._connectImpl({ probe: useProbe, speedKhz, transport, quirk });
       }
-      return res;
+      return { ...res, savedElf };
     });
   }
 
@@ -763,6 +1058,7 @@ class TunerEngine extends EventEmitter {
       if (canPtrOff !== undefined) ptrReqs.push({ key: "canPtr", addr: basePtr + canPtrOff, type: "u32" });
       if (daemonPtrOff !== undefined) ptrReqs.push({ key: "daemonPtr", addr: basePtr + daemonPtrOff, type: "u32" });
       if (kind === "dji" && off.DJI_MOTOR_TYPE !== undefined) ptrReqs.push({ key: "motorType", addr: basePtr + off.DJI_MOTOR_TYPE, type: "u8" });
+      if (kind === "dm" && off.DM_MOTOR_TYPE !== undefined) ptrReqs.push({ key: "motorType", addr: basePtr + off.DM_MOTOR_TYPE, type: "u8" });
       const first = await this.session.readMany(ptrReqs);
       const canPtr = isSramAddr(first.canPtr) ? first.canPtr : 0;
       const daemonPtr = isSramAddr(first.daemonPtr) ? first.daemonPtr : 0;
@@ -943,6 +1239,7 @@ class TunerEngine extends EventEmitter {
           t_rotor: ["DM_T_ROTOR", "f32"],
           last_rx_ms: ["DM_LAST_RX_MS", "u32"],
           stop_flag: ["DM_STOP_FLAG", "u8"],
+          motor_type: ["DM_MOTOR_TYPE", "u8"],
           pid_ref: ["DM_PID_REF", "f32"],
         };
         if (includePidCfg) {
@@ -1061,7 +1358,7 @@ class TunerEngine extends EventEmitter {
         ts: Date.now(),
         board,
         raw,
-        motors: buildMotorsSnapshot(raw, this.motorMeta, this.ptrs, board),
+        motors: buildMotorsSnapshot(raw, this.motorMeta, this.ptrs, board, this._getGimbalMotorConfig()),
         canEsr: {
           can1: decodeCanEsrWord(raw.canEsr1),
           can2: decodeCanEsrWord(raw.canEsr2),
@@ -1686,6 +1983,11 @@ class TunerEngine extends EventEmitter {
 
 module.exports = {
   TunerEngine,
+  HOST_FIRMWARE_DIR,
+  boardCacheKey,
+  resolveSavedElfPath,
+  readFirmwareManifest,
+  saveLastFlashedElf,
   fitCosineModel,
   interpLegGeo,
   computeTauArmSample,
