@@ -2,8 +2,10 @@
 // Starts the local Node.js backend, opens isolated Edge --app Chromium window styled cleanly,
 // and tears down backend + OpenOCD on window exit without leaving orphaned processes.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Management;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -41,13 +43,60 @@ namespace JellyfishLauncher
             return null;
         }
 
+        private static List<int> GetEdgeProfilePids(string profileDir)
+        {
+            var pids = new List<int>();
+            try
+            {
+                using (var searcher = new ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='msedge.exe'"))
+                {
+                    foreach (ManagementObject mo in searcher.Get())
+                    {
+                        try
+                        {
+                            string cmd = Convert.ToString(mo["CommandLine"]) ?? "";
+                            if (cmd.IndexOf(profileDir, StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                pids.Add(Convert.ToInt32(mo["ProcessId"]));
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            return pids;
+        }
+
+        private static void KillEdgeProfileProcesses(string profileDir)
+        {
+            foreach (int pid in GetEdgeProfilePids(profileDir))
+            {
+                try { Process.GetProcessById(pid).Kill(); } catch { }
+            }
+        }
+
+        private static bool HasOtherLauncherInstance()
+        {
+            int selfPid = Process.GetCurrentProcess().Id;
+            try
+            {
+                foreach (Process p in Process.GetProcessesByName("JellyfishTuner"))
+                {
+                    if (p.Id != selfPid) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
         [STAThread]
         private static int Main()
         {
             bool createdNew;
             using (var mutex = new Mutex(true, "Local\\JellyfishTunerSingleInstance", out createdNew))
             {
-                if (!createdNew)
+                if (!createdNew || HasOtherLauncherInstance())
                 {
                     MessageBox.Show("Jellyfish Tuner 已在运行中，请查看任务栏窗口。", "Jellyfish Tuner", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return 0;
@@ -123,6 +172,10 @@ namespace JellyfishLauncher
                     {
                         string profileDir = Path.Combine(rootDir, "data", "edge_profile");
                         Directory.CreateDirectory(profileDir);
+                        // Clean up stale Edge processes bound to our profile so a new
+                        // elevated/normal launch never hands its URL off to an old window.
+                        KillEdgeProfileProcesses(profileDir);
+                        Thread.Sleep(350);
                         var uiPsi = new ProcessStartInfo
                         {
                             FileName = edgeExe,
@@ -133,7 +186,44 @@ namespace JellyfishLauncher
                         };
                         using (Process uiProc = Process.Start(uiPsi))
                         {
-                            if (uiProc != null) uiProc.WaitForExit();
+                            bool launchedExited = uiProc == null;
+                            if (uiProc != null) launchedExited = uiProc.WaitForExit(1200);
+                            DateTime waitUntil = DateTime.UtcNow.AddSeconds(12);
+                            while (DateTime.UtcNow < waitUntil && GetEdgeProfilePids(profileDir).Count == 0)
+                            {
+                                if (launchedExited) break;
+                                Thread.Sleep(200);
+                                if (uiProc != null) launchedExited = uiProc.HasExited;
+                            }
+                            List<int> profilePids = GetEdgeProfilePids(profileDir);
+                            if (profilePids.Count > 0)
+                            {
+                                // Keep backend alive while any Edge process using our profile is running,
+                                // even if the initially spawned msedge.exe exited after handing off.
+                                int quietTicks = 0;
+                                while (true)
+                                {
+                                    if (GetEdgeProfilePids(profileDir).Count == 0)
+                                    {
+                                        quietTicks++;
+                                        if (quietTicks >= 3) break;
+                                    }
+                                    else quietTicks = 0;
+                                    Thread.Sleep(200);
+                                }
+                            }
+                            else if (uiProc != null && !uiProc.HasExited)
+                            {
+                                // Fallback if WMI query is unavailable
+                                uiProc.WaitForExit();
+                            }
+                            else
+                            {
+                                MessageBox.Show(
+                                    "Edge 窗口启动失败或立即退出。\n请关闭已有的 Jellyfish Tuner / Edge 窗口后重试。\n" +
+                                    "配置系统 PATH 不需要以管理员身份运行整个程序：普通权限运行后选择“系统环境变量”，按提示确认 UAC 授权即可。",
+                                    "Jellyfish Tuner", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            }
                         }
                     }
                     else

@@ -692,8 +692,8 @@ function addDirsToWindowsPath(dirs = [], { scope = "user" } = {}) {
           }
         }
         const rawErr = `${stderr || ""} ${err.message || ""}`;
-        if (targetScope === "machine" && /Access|Unauthorized|denied|权限/i.test(rawErr)) {
-          // Retry with UAC elevation cleanly when writing System (HKLM) PATH
+        if (targetScope === "machine") {
+          // Any HKLM write failure (including localized Access Denied text) triggers one UAC retry.
           const tmpOut = path.join(process.env.TEMP || process.cwd(), `jft_env_${Date.now()}.json`);
           const elevatedBody = writeScript.replace(
             "Write-Output (@{ ok = $true; added = $added; totalEntries = $items.Count } | ConvertTo-Json -Compress)",
@@ -707,17 +707,19 @@ function addDirsToWindowsPath(dirs = [], { scope = "user" } = {}) {
             { encoding: "utf8", timeout: 60000, windowsHide: true },
             (uacErr) => {
               let resObj = { ok: true, scope: "machine", added: procMerged.added, elevated: true };
+              let gotResult = false;
               if (fs.existsSync(tmpOut)) {
                 try {
                   const raw = fs.readFileSync(tmpOut, "utf8").replace(/^\uFEFF/, "").trim();
                   const parsed = JSON.parse(raw);
                   resObj.added = Array.isArray(parsed.added) ? parsed.added : (parsed.added ? [parsed.added] : []);
                   resObj.totalEntries = parsed.totalEntries || 0;
+                  gotResult = true;
                 } catch {}
                 try { fs.unlinkSync(tmpOut); } catch {}
               }
-              if (uacErr) {
-                return reject(new Error("写入系统环境变量需要管理员权限（可能已取消 UAC 授权），建议先改用【用户环境变量】或以管理员授权。"));
+              if (uacErr || !gotResult) {
+                return reject(new Error("写入系统环境变量需要管理员权限（可能已取消 UAC 授权或提权失败），请重试并在 UAC 弹窗中选择“是”，或改用【用户环境变量】。详细信息: " + rawErr.trim().slice(0, 300)));
               }
               resolve(resObj);
             }

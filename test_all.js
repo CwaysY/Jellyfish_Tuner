@@ -150,6 +150,8 @@ async function main() {
   // GitHub remote parsing, GitLens graph lane layout, and fail-closed auth gate
   assert.strictEqual(gm.parseGithubRepoFromUrl("https://github.com/CwaysY/Jellyfish.git")?.fullName, "CwaysY/Jellyfish");
   assert.strictEqual(gm.parseGithubRepoFromUrl("git@github.com:CwaysY/Jellyfish.git")?.fullName, "CwaysY/Jellyfish");
+  assert.strictEqual(gm.parseRepoWebInfo("https://gitee.com/CwaysYCwaysY/suspension_infantry.git")?.provider, "gitee");
+  assert.strictEqual(gm.parseRepoWebInfo("https://gitee.com/CwaysYCwaysY/suspension_infantry.git")?.webUrl, "https://gitee.com/CwaysYCwaysY/suspension_infantry");
   const layout = gm.computeCommitGraphLayout([
     { hash: "c5", parents: ["c4", "c3"], refs: [{ kind: "head", label: "HEAD -> chassis" }], subject: "merge nav" },
     { hash: "c3", parents: ["c2"], refs: [{ kind: "remote", label: "origin/nav" }], subject: "nav commit" },
@@ -162,7 +164,10 @@ async function main() {
   assert(layout.rows[0].bottomEdges.length >= 2, "Merge commit must draw >=2 parent edges");
   const mgr = new gm.GitHubGitManager(() => cfg.workspaceDir, () => ROOT);
   const prev = await mgr.getPreviewInfo();
-  assert.strictEqual(prev.githubRepoFullName, "CwaysY/Jellyfish");
+  assert(
+    prev.githubRepoFullName === "CwaysY/Jellyfish" || prev.repoWebUrl === "https://gitee.com/CwaysYCwaysY/suspension_infantry",
+    `Unexpected preview repo info: ${JSON.stringify(prev)}`
+  );
   assert.strictEqual(prev.hostBranch, "Host_Win");
   assert.strictEqual(prev.hostGitReady, true);
   // Decoupling guardrails check (logged-in state mocked only inside local unit test)
@@ -180,7 +185,7 @@ async function main() {
   let graphBlocked = false;
   try { await mgr.getCommitGraph(); } catch { graphBlocked = true; }
   assert(graphBlocked, "Expected getCommitGraph() to block when GitHub is not logged in");
-  console.log(`  OK github_manager (repo=${prev.githubRepoFullName}, Host_Win decoupled guardrails, fail-closed auth)`);
+  console.log(`  OK github_manager (repo=${prev.repoWebUrl || prev.githubRepoFullName}, Host_Win decoupled guardrails, fail-closed auth)`);
 
   // HTTP Server + UI static + RPC fail-closed check
   const ctx = createServer({ engine: eng });

@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$RootDir = (Split-Path -Parent $PSScriptRoot)
 )
 $ErrorActionPreference = "Stop"
@@ -17,7 +17,7 @@ $bridgeExe = Join-Path $RootDir "bin\serial_bridge.exe"
 Write-Host "[build_exe] Compiling JellyfishTuner.exe..."
 $cscArgs = @("/nologo", "/optimize+", "/target:winexe", "/out:$launcherExe")
 if (Test-Path $iconFile) { $cscArgs += "/win32icon:$iconFile" }
-$cscArgs += @($launcherCs, "/r:System.Windows.Forms.dll")
+$cscArgs += @($launcherCs, "/r:System.Windows.Forms.dll", "/r:System.Management.dll")
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "编译 JellyfishTuner.exe 失败 ($LASTEXITCODE)" }
 
