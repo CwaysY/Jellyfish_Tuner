@@ -1,4 +1,4 @@
-# Jellyfish Tuner (`D:\Jellyfish_Tuner`)
+# Jellyfish Tuner
 
 > **开源仓库**：欢迎机械和硬件同学下载使用。
 
