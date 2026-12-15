@@ -3787,11 +3787,25 @@ function renderToolchainModal() {
   const envSum = $("toolchainEnvSummary");
   const pendBox = $("toolchainPendingDirs");
   const btnAddPath = $("btnToolchainAddPath");
+  const bundledOnly = tc.tools.some((t) => t.found && t.source === "bundled") && !tc.tools.some((t) => t.found && t.source !== "bundled");
 
   if (tc.allFoundDirs.length === 0) {
-    if (envSum) { envSum.className = "pill pill-dim"; envSum.textContent = tl("未识别工具", "No Tools"); }
-    if (pendBox) pendBox.textContent = tl("尚未在本机或所选文件夹检测到工具链目录。", "No local toolchain directories detected yet.");
-    if (btnAddPath) btnAddPath.disabled = true;
+    if (envSum) {
+      envSum.className = bundledOnly ? "pill pill-ok" : "pill pill-dim";
+      envSum.textContent = bundledOnly ? tl("内置组件无需 PATH", "Bundled (No PATH Needed)") : tl("未识别工具", "No Tools");
+    }
+    if (pendBox) {
+      pendBox.textContent = bundledOnly
+        ? tl(
+            "已识别上位机内置 OpenOCD，可直接观测，无需写入 PATH。当前未检测到编译 / 解析新 ELF 所需的外部工具（arm-none-eabi-gdb.exe、arm-none-eabi-nm.exe、VS Code STM32Cube 扩展），因此没有可写入环境变量的目录；需要编译时请安装这些工具，或扫描包含它们的目录。",
+            "Bundled OpenOCD is ready for observation and needs no PATH entry. External tools needed to compile / parse new ELFs (arm-none-eabi-gdb.exe, arm-none-eabi-nm.exe, VS Code STM32Cube extension) were not found, so there are no directories to add to PATH. Install them or scan a folder containing them if you need to compile."
+          )
+        : tl("尚未在本机或所选文件夹检测到工具链目录。", "No local toolchain directories detected yet.");
+    }
+    if (btnAddPath) {
+      btnAddPath.disabled = true;
+      btnAddPath.title = bundledOnly ? tl("内置组件无需写入 PATH", "Bundled tools do not need PATH") : "";
+    }
   } else if (targetDirs.length === 0) {
     if (envSum) { envSum.className = "pill pill-ok"; envSum.textContent = tl("环境变量已就绪 ✓", "PATH Ready ✓"); }
     if (pendBox) {
@@ -3813,7 +3827,7 @@ function renderToolchainModal() {
   }
 
   const saveBtn = $("btnToolchainSaveCfg");
-  if (saveBtn) saveBtn.disabled = Object.keys(collectFoundPathsMap(tc)).length === 0;
+  if (saveBtn) saveBtn.disabled = !tc.tools.some((t) => t.found);
 
   const procBtn = $("btnToolchainProceed");
   if (procBtn) {
@@ -4004,7 +4018,13 @@ $("btnToolchainSaveCfg")?.addEventListener("click", () => withBusy($("btnToolcha
   renderToolchainButton();
   renderToolchainModal();
   renderStatus(await rpc("status.get"));
-  showToast(tl("工具链路径已保存", "Toolchain Paths Saved"), tl("已写入 config.json 并同步生效", "Saved to config.json"), "ok", 2800);
+  const savedCount = Object.keys(res.savedPatch || {}).length;
+  showToast(
+    savedCount > 0 ? tl("工具链路径已保存", "Toolchain Paths Saved") : tl("无需写入外部工具路径", "No External Tool Paths Needed"),
+    savedCount > 0 ? tl("已写入 config.json 并同步生效", "Saved to config.json") : tl("上位机内置 OpenOCD 已自动生效", "Bundled OpenOCD is already active"),
+    "ok",
+    2800
+  );
 }));
 $("btnToolchainAddPath")?.addEventListener("click", () => withBusy($("btnToolchainAddPath"), tl("⏳ 写入中...", "⏳ Updating..."), tl("写入 Windows 环境变量", "Configure Windows PATH"), async () => {
   const tc = toolchainState.inspected;

@@ -182,7 +182,7 @@ namespace JellyfishLauncher
                         {
                             FileName = edgeExe,
                             Arguments = string.Format(
-                                "--app=\"{0}\" --user-data-dir=\"{1}\" --window-size=1440,920 --no-first-run --no-default-browser-check",
+                                "--app=\"{0}\" --user-data-dir=\"{1}\" --window-size=1440,920 --no-first-run --no-default-browser-check --disable-sync --disable-features=msEdgeAccountConsistency,msEdgeFirstRunExperience,msEdgeSSO,msEdgeSyncPromo,msEdgeIdentityFeature,msEdgeFRE,msEdgeEdgeBar",
                                 url, profileDir),
                             UseShellExecute = false,
                         };
