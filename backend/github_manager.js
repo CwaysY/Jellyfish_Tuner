@@ -208,6 +208,7 @@ class GitHubGitManager {
       lastVerifiedAt: 0,
     };
     this.lastRepoCache = null;
+    this._lastDefaultBranch = null;
     this.cmdLogs = [];
     this._restoredAttempted = false;
   }
@@ -504,7 +505,7 @@ class GitHubGitManager {
         remoteBranches.push({ name, fullRef, sha, subject: subj || "" });
       }
     }
-    const defaultBr = this.lastRepoCache?.defaultBranch || null;
+    const defaultBr = this.lastRepoCache?.defaultBranch || this._lastDefaultBranch || null;
     const annotateEmptiness = async (bName, isCurrent) => {
       const otherRefs = allSurvivingPool.filter((r) => r !== `refs/heads/${bName}` && r !== `refs/remotes/origin/${bName}`);
       const isProtected = CORE_PROTECTED_BRANCHES.has(bName) || (defaultBr ? bName === defaultBr : false);
@@ -573,9 +574,15 @@ class GitHubGitManager {
 
     // 6. GitHub remote API metadata (CwaysY/Jellyfish or whichever GitHub remote origin points to)
     const ghRemote = remotes.find((r) => r.name === "origin" && r.github) || remotes.find((r) => r.github);
-    let githubInfo = this.lastRepoCache;
+    let githubInfo =
+      this.lastRepoCache &&
+      this.lastRepoCache.fullName === ghRemote?.github?.fullName &&
+      this.lastRepoCache.repoTarget === target &&
+      this.lastRepoCache.branch === branch
+        ? this.lastRepoCache
+        : null;
     let githubError = null;
-    if (ghRemote && (forceGithubRefresh || !githubInfo || githubInfo.fullName !== ghRemote.github.fullName || Date.now() - githubInfo.fetchedAt > 60000)) {
+    if (ghRemote && (forceGithubRefresh || !githubInfo || Date.now() - githubInfo.fetchedAt > 60000)) {
       try {
         const { owner, repo } = ghRemote.github;
         const [repoData, branchesData, pullsData, remoteCommits] = await Promise.all([
@@ -586,6 +593,8 @@ class GitHubGitManager {
         ]);
         githubInfo = {
           fetchedAt: Date.now(),
+          repoTarget: target,
+          branch,
           fullName: repoData.full_name,
           description: repoData.description || "暂无仓库简介",
           private: Boolean(repoData.private),
@@ -608,6 +617,7 @@ class GitHubGitManager {
             url: c.html_url,
           })) : [],
         };
+        this._lastDefaultBranch = repoData.default_branch || null;
         this.lastRepoCache = githubInfo;
       } catch (e) {
         githubError = e.message;
@@ -843,15 +853,36 @@ class GitHubGitManager {
   async checkout({ repoTarget = "firmware", branch, create = false, startPoint = null, syncRemote = true } = {}) {
     this._requireAuth();
     const target = this._normalizeTarget(repoTarget);
-    let br = String(branch || "").trim();
+    const requestedRef = String(branch || "").trim();
+    let br = requestedRef;
     if (!br) throw new Error("分支名不能为空");
     if (br.startsWith("origin/")) br = br.slice(7);
     this._assertDecoupledBranch(target, br);
     await this._runGit(["check-ref-format", "--branch", br], { repoTarget: target });
 
     if (!create) {
-      const res = await this._runGit(["checkout", br], { repoTarget: target, logCmd: true });
-      return { ok: true, output: res.stdout || res.stderr || `已切换到 ${br}` };
+      let hasLocal = false;
+      try {
+        await this._runGit(["show-ref", "--verify", "--quiet", `refs/heads/${br}`], { repoTarget: target });
+        hasLocal = true;
+      } catch {}
+      let hasOriginRef = false;
+      if (!hasLocal) {
+        try {
+          await this._runGit(["show-ref", "--verify", "--quiet", `refs/remotes/origin/${br}`], { repoTarget: target });
+          hasOriginRef = true;
+        } catch {}
+      }
+      let res;
+      if (!hasLocal && requestedRef.startsWith("origin/") && hasOriginRef) {
+        res = await this._runGit(["checkout", "-b", br, "--track", requestedRef], { repoTarget: target, logCmd: true });
+      } else if (!hasLocal && hasOriginRef) {
+        res = await this._runGit(["checkout", "-b", br, "--track", `origin/${br}`], { repoTarget: target, logCmd: true });
+      } else {
+        res = await this._runGit(["checkout", br], { repoTarget: target, logCmd: true });
+      }
+      this.lastRepoCache = null;
+      return { ok: true, branch: br, output: res.stdout || res.stderr || `已切换到 ${br}` };
     }
 
     // Creating a new branch: verify not duplicate locally or on origin, then create + push to origin synchronously
@@ -910,7 +941,7 @@ class GitHubGitManager {
     if (br === curBranch) {
       throw new Error(`禁止删除当前正检出的分支 '${br}'，请先切换到其他分支后再删除`);
     }
-    const defaultBr = this.lastRepoCache?.defaultBranch || null;
+    const defaultBr = this.lastRepoCache?.defaultBranch || this._lastDefaultBranch || null;
     if (CORE_PROTECTED_BRANCHES.has(br) || (defaultBr && br === defaultBr)) {
       throw new Error(`受保护的核心分支 '${br}' 不允许删除`);
     }
@@ -1015,32 +1046,97 @@ class GitHubGitManager {
     return { ok: true, output: res.stdout || res.stderr || "Stash 完成" };
   }
 
-  async checkHostUpdate() {
+  async checkBranchUpdate({ repoTarget = "firmware", branch = null } = {}) {
     this._requireAuth();
-    const hostDir = this._ensureRepoPath("host");
-    const branch = (await this._runGit(["rev-parse", "--abbrev-ref", "HEAD"], { repoTarget: "host" })).stdout.trim();
-    const headHash = (await this._runGit(["rev-parse", "--short", "HEAD"], { repoTarget: "host" })).stdout.trim();
-    const st = (await this._runGit(["status", "--porcelain=v1", "-uall"], { repoTarget: "host" })).stdout.trim();
+    const target = this._normalizeTarget(repoTarget);
+    const repoDir = this._ensureRepoPath(target);
+    const curBranch = (await this._runGit(["rev-parse", "--abbrev-ref", "HEAD"], { repoTarget: target })).stdout.trim();
+    let targetBranch = branch ? String(branch).trim() : curBranch;
+    if (targetBranch.startsWith("origin/")) targetBranch = targetBranch.slice(7);
+    if (!targetBranch || targetBranch === "HEAD") {
+      throw new Error("当前处于游离 HEAD 状态，请先切换到具体分支后再检查更新");
+    }
+    this._assertDecoupledBranch(target, targetBranch);
+
+    const localRef = targetBranch === curBranch ? "HEAD" : `refs/heads/${targetBranch}`;
+    const headHash = (await this._runGit(["rev-parse", "--short", localRef], { repoTarget: target })).stdout.trim();
+    const st = (await this._runGit(["status", "--porcelain=v1", "-uall"], { repoTarget: target })).stdout.trim();
     const dirtyCount = st ? st.split(/\r?\n/).filter(Boolean).length : 0;
+
+    const remotesOut = (await this._runGit(["remote"], { repoTarget: target })).stdout;
+    const remoteList = remotesOut.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const hasOrigin = remoteList.includes("origin");
+    let upstream = null;
+    try {
+      upstream = (await this._runGit(["rev-parse", "--abbrev-ref", `${targetBranch}@{u}`], { repoTarget: target })).stdout.trim();
+    } catch {}
+
+    let checkRemote = "origin";
+    let checkRemoteBranch = targetBranch;
+    let remoteRef = `origin/${targetBranch}`;
+    if (upstream && upstream.startsWith("origin/")) {
+      checkRemote = "origin";
+      checkRemoteBranch = upstream.slice("origin/".length);
+      remoteRef = upstream;
+    } else if (hasOrigin) {
+      checkRemote = "origin";
+      checkRemoteBranch = targetBranch;
+      remoteRef = `origin/${targetBranch}`;
+    } else if (upstream && upstream.includes("/")) {
+      const idx = upstream.indexOf("/");
+      checkRemote = upstream.slice(0, idx);
+      checkRemoteBranch = upstream.slice(idx + 1);
+      remoteRef = upstream;
+    } else if (remoteList.length > 0) {
+      checkRemote = remoteList[0];
+      checkRemoteBranch = targetBranch;
+      remoteRef = `${checkRemote}/${targetBranch}`;
+    }
 
     let remoteExists = true;
     let ahead = 0, behind = 0, remoteHead = null, latestRemoteSubject = "";
     try {
-      await this._runGit(["fetch", "origin", HOST_BRANCH, "--prune"], { repoTarget: "host", useCredHelper: true, timeout: 45000, logCmd: true });
-      const lr = (await this._runGit(["rev-list", "--left-right", "--count", `HEAD...origin/${HOST_BRANCH}`], { repoTarget: "host" })).stdout.trim();
+      await this._runGit(["fetch", checkRemote, checkRemoteBranch, "--prune"], {
+        repoTarget: target,
+        useCredHelper: checkRemote === "origin" || checkRemote === "github",
+        timeout: 45000,
+        logCmd: true,
+      });
+      const lr = (await this._runGit(["rev-list", "--left-right", "--count", `${localRef}...${remoteRef}`], { repoTarget: target })).stdout.trim();
       const parts = lr.split(/\s+/);
       ahead = Number(parts[0] || 0);
       behind = Number(parts[1] || 0);
-      remoteHead = (await this._runGit(["rev-parse", "--short", `origin/${HOST_BRANCH}`], { repoTarget: "host" })).stdout.trim();
-      latestRemoteSubject = (await this._runGit(["log", "-1", "--format=%s", `origin/${HOST_BRANCH}`], { repoTarget: "host" })).stdout.trim();
+      remoteHead = (await this._runGit(["rev-parse", "--short", remoteRef], { repoTarget: target })).stdout.trim();
+      latestRemoteSubject = (await this._runGit(["log", "-1", "--format=%s", remoteRef], { repoTarget: target })).stdout.trim();
     } catch (e) {
-      if (/couldn't find remote ref|no such ref/i.test(e.message)) {
+      if (/couldn't find remote ref|no such ref|unknown revision|bad revision/i.test(e.message)) {
         remoteExists = false;
       } else {
         throw e;
       }
     }
-    return { hostDir, branch, hostBranch: HOST_BRANCH, headHash, dirtyCount, remoteExists, ahead, behind, remoteHead, latestRemoteSubject };
+    this.lastRepoCache = null;
+    return {
+      repoTarget: target,
+      repoDir,
+      branch: targetBranch,
+      curBranch,
+      hostBranch: HOST_BRANCH,
+      remote: checkRemote,
+      remoteRef,
+      headHash,
+      dirtyCount,
+      remoteExists,
+      ahead,
+      behind,
+      remoteHead,
+      latestRemoteSubject,
+    };
+  }
+
+  async checkHostUpdate() {
+    const res = await this.checkBranchUpdate({ repoTarget: "host", branch: HOST_BRANCH });
+    return { ...res, hostDir: res.repoDir };
   }
 
   async pullHostUpdateAndPrepareRestart({ autoStash = false, onWillRestart = null } = {}) {

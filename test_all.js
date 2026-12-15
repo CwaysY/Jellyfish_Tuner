@@ -29,6 +29,7 @@ async function main() {
     "backend/github_manager.js",
     "backend/git_cred_helper.js",
     "backend/server.js",
+    "frontend/i18n.js",
     "frontend/app.js",
   ]) {
     execFileSync(process.execPath, ["-c", path.join(ROOT, rel)]);
@@ -196,9 +197,68 @@ async function main() {
     html.includes("btnTargetHost") &&
     html.includes("btnHostPullUpdate") &&
     html.includes("btnGitDeleteBranch") &&
-    html.includes("chkGitCreateSyncRemote"),
+    html.includes("chkGitCreateSyncRemote") &&
+    html.includes("selUiFont") &&
+    html.includes("btnOpenSettings") &&
+    html.includes("settingsModal") &&
+    html.includes("rngFontSize") &&
+    html.includes("langSwitch"),
     "Frontend HTML missing new sections"
   );
+  const cssSrc = fs.readFileSync(path.join(ROOT, "frontend/styles.css"), "utf8");
+  assert(!cssSrc.includes("clip-path:"), "styles.css must avoid clip-path on text containers for ClearType sharpness");
+  assert(!cssSrc.includes("Microsoft YaHei UI"), "styles.css must not force blurry Microsoft YaHei UI");
+  assert(cssSrc.includes("button, input, select, textarea { font-family: inherit; }"), "Form controls must inherit --ui font");
+  assert(cssSrc.includes("--ui-base-size"), "styles.css must support dynamic --ui-base-size font scaling");
+  assert(cssSrc.includes(".m-stripes") && cssSrc.includes(".gauge-needle-group"), "styles.css must define BMW M4 gauge dial styles");
+  assert(!cssSrc.includes("transition: transform 65ms linear"), "Gauge needles must use smooth rAF interpolation instead of 65ms linear step transitions");
+  assert(
+    cssSrc.includes("bmwIgnitionHalo") &&
+    cssSrc.includes("swd-ignition-flash") &&
+    cssSrc.includes(".bmw-headlight-cones") &&
+    cssSrc.includes(".bmw-m-horizon"),
+    "styles.css must define BMW headlight breathing ignition flash"
+  );
+  assert(html.includes("bmwIgnitionStage"), "Frontend HTML must include BMW ignition overlay stage");
+  assert(
+    html.includes('href="/jellyfish.svg"') &&
+    html.includes("brandJellyBell") &&
+    !html.includes('<polygon points="6,2') &&
+    fs.existsSync(path.join(ROOT, "frontend/jellyfish.svg")) &&
+    fs.existsSync(path.join(ROOT, "frontend/favicon.png")) &&
+    fs.existsSync(path.join(ROOT, "frontend/favicon.ico")) &&
+    fs.existsSync(path.join(ROOT, "bin/jellyfish.ico")),
+    "Frontend and launcher assets must include SpongeBob Jellyfish icons instead of old geometric polygon"
+  );
+  const appSrcCheck = fs.readFileSync(path.join(ROOT, "frontend/app.js"), "utf8");
+  assert(appSrcCheck.includes("data-gauge-needle") && appSrcCheck.includes("updateOrRenderDashboardGauges"), "app.js must implement BMW M4 needle gauges with in-place updates");
+  assert(
+    appSrcCheck.includes("stepGaugeAnimations") &&
+    appSrcCheck.includes("triggerBmwIgnitionFlash") &&
+    appSrcCheck.includes("swdNeedleSweepPeakUntil"),
+    "app.js must implement rAF gauge smoothing, SWD ignition flash, and cluster welcome needle sweep"
+  );
+  assert(!appSrcCheck.includes("支反力"), "app.js must not use ambiguous 支反力 wording");
+  assert(
+    /function showToast[\s\S]{0,400}stack\.prepend\(el\)[\s\S]{0,160}lastElementChild/.test(appSrcCheck),
+    "showToast must insert newest toast at the top and evict oldest from bottom"
+  );
+  const gValFnMatch = appSrcCheck.match(/function gaugeValToDeg\(val, min, max\) \{[\s\S]*?\n\}/);
+  assert(gValFnMatch, "Expected gaugeValToDeg function in app.js");
+  const testGaugeValToDeg = new Function("GAUGE_START_DEG", "GAUGE_SWEEP_DEG", `return (${gValFnMatch[0]});`)(145, 250);
+  assert(testGaugeValToDeg(-60, 15, -75) > testGaugeValToDeg(0, 15, -75), "ch_q0 gauge must rotate clockwise as leg rises from 0 to -60 deg");
+
+  // Verify i18n zh/en dictionaries have identical keys and browser helper loads cleanly
+  const i18nSrc = fs.readFileSync(path.join(ROOT, "frontend/i18n.js"), "utf8");
+  const zhBlock = i18nSrc.match(/\bzh:\s*\{([\s\S]*?)\n\s*\},\n\s*en:\s*\{/);
+  const enBlock = i18nSrc.match(/\ben:\s*\{([\s\S]*?)\n\s*\},\n\s*\};/);
+  assert(zhBlock && enBlock, "i18n.js must define zh and en dictionaries");
+  const extractKeys = (blk) => new Set([...blk.matchAll(/"([^"]+)":/g)].map((m) => m[1]));
+  const zhKeys = extractKeys(zhBlock[1]);
+  const enKeys = extractKeys(enBlock[1]);
+  for (const k of zhKeys) assert(enKeys.has(k), `i18n missing en key: ${k}`);
+  for (const k of enKeys) assert(zhKeys.has(k), `i18n missing zh key: ${k}`);
+  assert(zhKeys.size >= 100, `Expected full UI i18n coverage, got ${zhKeys.size} keys`);
   await ctx.dispose();
   console.log("  OK HTTP UI + RPC server smoke check");
 
@@ -335,7 +395,89 @@ async function main() {
     assert(nonEmptyRejected, "Expected deleteBranch to reject non-empty branch feat_work");
     const stillOnRemote = execFileSync("git", ["-C", bareDir, "branch", "--list", "feat_work"], { encoding: "utf8" }).trim();
     assert(stillOnRemote.includes("feat_work"), "Remote feat_work must survive failed delete attempt");
-    console.log("  OK synced branch create, empty delete, and strict non-empty branch protection");
+    // 6d. Branch-aware update check (Host_Win vs chassis vs feature branch) + remote checkout + cache isolation
+    const hostDir = path.join(tmpBase, "host");
+    execFileSync("git", ["clone", bareDir, hostDir]);
+    execFileSync("git", ["-C", hostDir, "config", "user.name", "TestUser"]);
+    execFileSync("git", ["-C", hostDir, "config", "user.email", "test@example.com"]);
+    execFileSync("git", ["-C", hostDir, "checkout", "-b", "Host_Win"]);
+    fs.writeFileSync(path.join(hostDir, "host.txt"), "host v1\n", "utf8");
+    execFileSync("git", ["-C", hostDir, "add", "host.txt"]);
+    execFileSync("git", ["-C", hostDir, "commit", "-m", "host init"]);
+    execFileSync("git", ["-C", hostDir, "push", "-u", "origin", "Host_Win"]);
+
+    // Simulate a second machine pushing 1 commit to origin/chassis and 1 commit to origin/Host_Win
+    const peerDir = path.join(tmpBase, "peer");
+    execFileSync("git", ["clone", bareDir, peerDir]);
+    execFileSync("git", ["-C", peerDir, "config", "user.name", "Peer"]);
+    execFileSync("git", ["-C", peerDir, "config", "user.email", "peer@example.com"]);
+    execFileSync("git", ["-C", peerDir, "checkout", "chassis"]);
+    fs.writeFileSync(path.join(peerDir, "peer_chassis.txt"), "update\n", "utf8");
+    execFileSync("git", ["-C", peerDir, "add", "peer_chassis.txt"]);
+    execFileSync("git", ["-C", peerDir, "commit", "-m", "remote chassis update"]);
+    execFileSync("git", ["-C", peerDir, "push", "origin", "chassis"]);
+
+    execFileSync("git", ["-C", peerDir, "checkout", "Host_Win"]);
+    fs.writeFileSync(path.join(peerDir, "peer_host.txt"), "host update\n", "utf8");
+    execFileSync("git", ["-C", peerDir, "add", "peer_host.txt"]);
+    execFileSync("git", ["-C", peerDir, "commit", "-m", "remote host update"]);
+    execFileSync("git", ["-C", peerDir, "push", "origin", "Host_Win"]);
+
+    // Also create a remote-only branch to test tracking checkout
+    execFileSync("git", ["-C", peerDir, "checkout", "-b", "remote_only", "chassis"]);
+    execFileSync("git", ["-C", peerDir, "push", "origin", "remote_only"]);
+
+    const dualMgr = new gm.GitHubGitManager(() => workDir, () => hostDir);
+    dualMgr.session = { loggedIn: true, user: { login: "tester" }, token: "dummy", authMethod: "test", remember: false, lastVerifiedAt: Date.now() };
+
+    const hostUpd = await dualMgr.checkBranchUpdate({ repoTarget: "host" });
+    assert.strictEqual(hostUpd.repoTarget, "host");
+    assert.strictEqual(hostUpd.branch, "Host_Win");
+    assert.strictEqual(hostUpd.behind, 1);
+
+    const chassisUpd = await dualMgr.checkBranchUpdate({ repoTarget: "firmware" });
+    assert.strictEqual(chassisUpd.repoTarget, "firmware");
+    assert.strictEqual(chassisUpd.branch, "chassis", "Firmware checkBranchUpdate must check chassis, not Host_Win");
+    assert.strictEqual(chassisUpd.behind, 1);
+    assert.strictEqual(chassisUpd.latestRemoteSubject, "remote chassis update");
+
+    // Switch firmware branch to feat_work and verify update check follows switched branch synchronously
+    await dualMgr.checkout({ repoTarget: "firmware", branch: "feat_work", create: false });
+    const featUpd = await dualMgr.checkBranchUpdate({ repoTarget: "firmware" });
+    assert.strictEqual(featUpd.branch, "feat_work");
+    assert.strictEqual(featUpd.behind, 0);
+
+    // Checkout remote-only branch via origin/remote_only and verify tracking branch is created + checked
+    await dualMgr.fetch({ repoTarget: "firmware", remote: "origin", prune: true });
+    const ckRemote = await dualMgr.checkout({ repoTarget: "firmware", branch: "origin/remote_only", create: false });
+    assert.strictEqual(ckRemote.branch, "remote_only");
+    const remoteUpd = await dualMgr.checkBranchUpdate({ repoTarget: "firmware" });
+    assert.strictEqual(remoteUpd.branch, "remote_only");
+    assert.strictEqual(remoteUpd.behind, 0);
+
+    // Verify lastRepoCache isolates host vs firmware even if fullName matches
+    dualMgr.lastRepoCache = {
+      fetchedAt: Date.now(),
+      repoTarget: "host",
+      branch: "Host_Win",
+      fullName: "CwaysY/Jellyfish",
+      defaultBranch: "chassis",
+      remoteCommits: [{ sha: "deadbee", message: "stale host commit" }],
+    };
+    const fwOvAfterHostCache = await dualMgr.getOverview({ repoTarget: "firmware", forceGithubRefresh: false });
+    assert.notStrictEqual(
+      fwOvAfterHostCache.githubInfo?.branch,
+      "Host_Win",
+      "getOverview(firmware) must not reuse Host_Win githubInfo cache"
+    );
+
+    const appJsSrc = fs.readFileSync(path.join(ROOT, "frontend/app.js"), "utf8");
+    assert(appJsSrc.includes('rpc("git.checkUpdate"'), "Frontend must call branch-aware git.checkUpdate");
+    assert(
+      /\$\("btnGitPush"\)\.onclick[\s\S]{0,600}inpGitCommitMsg[\s\S]{0,80}=\s*""/.test(appJsSrc),
+      "btnGitPush must clear inpGitCommitMsg after push succeeds"
+    );
+    console.log("  OK branch-aware update check, remote branch checkout, cache isolation, and push clear");
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }

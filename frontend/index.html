@@ -4,17 +4,60 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>JELLYFISH TUNER // Suspension Infantry Control Suite</title>
+  <link rel="icon" type="image/svg+xml" href="/jellyfish.svg" />
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="shortcut icon" href="/favicon.ico" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <div id="bmwIgnitionStage" class="bmw-ignition-stage" aria-hidden="true">
+    <div class="bmw-headlight-cones"></div>
+    <div class="bmw-laser-sweep"></div>
+    <div class="bmw-m-horizon"></div>
+  </div>
   <div id="app" class="app-shell">
     <!-- Top Armoury Command Bar -->
     <header class="topbar">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
-          <svg viewBox="0 0 36 36" width="28" height="28">
-            <polygon points="6,2 30,2 34,10 22,34 14,34 2,18" fill="none" stroke="#FF1E38" stroke-width="2.2"/>
-            <polygon points="10,8 26,8 20,24 14,24" fill="#D6A04B" opacity="0.9"/>
+          <svg viewBox="0 0 64 64" width="34" height="34">
+            <defs>
+              <radialGradient id="brandJellyBell" cx="42%" cy="34%" r="64%">
+                <stop offset="0%" stop-color="#E5B8F5"/>
+                <stop offset="58%" stop-color="#CC8FE2"/>
+                <stop offset="100%" stop-color="#AE6BC8"/>
+              </radialGradient>
+              <linearGradient id="brandJellyRim" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#D79EEB"/>
+                <stop offset="100%" stop-color="#BA78D5"/>
+              </linearGradient>
+            </defs>
+            <g fill="none" stroke="#FAF3FF" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M 16.5 33 C 14.5 40 19.2 44 16.8 50 C 15.2 53.5 16.0 56 17.5 58.2" stroke-width="5.6"/>
+              <path d="M 26.2 34 C 28.4 40.5 24.0 46.5 26.8 52.5 C 28.2 55.8 25.4 58.5 24.4 61.2" stroke-width="5.6"/>
+              <path d="M 37.5 34 C 35.4 40 39.6 46 37.2 51.5 C 35.8 54.8 37.0 56.5 38.2 58.0" stroke-width="5.6"/>
+              <path d="M 46.8 33 C 49.0 38.5 45.2 44 47.6 49.0 C 48.6 51.5 46.8 53.2 46.0 54.6" stroke-width="5.6"/>
+              <path d="M 11.5 29 C 9.8 14.5 20.5 6.0 32.8 6.2 C 45.2 6.4 53.6 15.5 52.0 29 C 52.0 31.8 11.5 31.8 11.5 29 Z" stroke-width="3.8"/>
+              <path d="M 11.2 29.5 C 9.2 30.8 9.5 34.4 13.8 34.5 C 18.0 35.4 24.2 35.5 31.8 35.2 C 39.4 35.5 45.6 35.4 50.2 34.4 C 54.4 34.2 54.8 30.8 52.4 29.3 C 46.5 31.4 18.0 31.5 11.2 29.5 Z" stroke-width="3.6"/>
+            </g>
+            <g fill="none" stroke="#C88BDF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M 16.5 33 C 14.5 40 19.2 44 16.8 50 C 15.2 53.5 16.0 56 17.5 58.2"/>
+              <path d="M 26.2 34 C 28.4 40.5 24.0 46.5 26.8 52.5 C 28.2 55.8 25.4 58.5 24.4 61.2"/>
+              <path d="M 37.5 34 C 35.4 40 39.6 46 37.2 51.5 C 35.8 54.8 37.0 56.5 38.2 58.0"/>
+              <path d="M 46.8 33 C 49.0 38.5 45.2 44 47.6 49.0 C 48.6 51.5 46.8 53.2 46.0 54.6"/>
+            </g>
+            <path d="M 11.5 29 C 9.8 14.5 20.5 6.0 32.8 6.2 C 45.2 6.4 53.6 15.5 52.0 29 C 52.0 31.8 11.5 31.8 11.5 29 Z" fill="url(#brandJellyBell)"/>
+            <path d="M 15.0 25.2 L 17.6 21.8 L 16.4 19.6 L 20.4 16.0 L 19.8 13.8 L 24.8 10.6" fill="none" stroke="#DCEBFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+            <g fill="#7F3F64">
+              <ellipse cx="38.2" cy="14.2" rx="4.6" ry="3.0" transform="rotate(14 38.2 14.2)"/>
+              <ellipse cx="29.4" cy="17.2" rx="2.7" ry="1.8" transform="rotate(-10 29.4 17.2)"/>
+              <ellipse cx="23.2" cy="22.8" rx="4.0" ry="2.5" transform="rotate(-12 23.2 22.8)"/>
+              <ellipse cx="42.8" cy="22.4" rx="4.2" ry="2.8" transform="rotate(-16 42.8 22.4)"/>
+              <ellipse cx="32.4" cy="25.0" rx="2.9" ry="2.0" transform="rotate(8 32.4 25.0)"/>
+              <ellipse cx="16.4" cy="27.2" rx="1.6" ry="1.2" transform="rotate(-15 16.4 27.2)"/>
+            </g>
+            <path d="M 11.2 29.5 C 9.2 30.8 9.5 34.4 13.8 34.5 C 18.0 35.4 24.2 35.5 31.8 35.2 C 39.4 35.5 45.6 35.4 50.2 34.4 C 54.4 34.2 54.8 30.8 52.4 29.3 C 46.5 31.4 18.0 31.5 11.2 29.5 Z" fill="url(#brandJellyRim)" stroke="#9A5AB4" stroke-width="0.9"/>
+            <path d="M 16.5 32.5 Q 21.5 33.4 26.5 32.5 M 33.0 32.7 Q 38.0 33.4 43.0 32.5" fill="none" stroke="#F4E2FF" stroke-width="1.3" stroke-linecap="round" opacity="0.82"/>
           </svg>
         </div>
         <div class="brand-text">
@@ -25,36 +68,42 @@
 
       <div class="top-controls">
         <div class="control-group">
-          <label>车型</label>
+          <label data-i18n="top.car">车型</label>
           <select id="selCar" class="rog-select">
-            <option value="SENTRY">哨兵 SENTRY</option>
-            <option value="FIRST">1步兵 FIRST</option>
-            <option value="EIGHTH">8步兵 EIGHTH</option>
+            <option value="SENTRY" data-i18n="top.car.sentry">哨兵 SENTRY</option>
+            <option value="FIRST" data-i18n="top.car.first">1步兵 FIRST</option>
+            <option value="EIGHTH" data-i18n="top.car.eighth">8步兵 EIGHTH</option>
           </select>
         </div>
         <div class="control-group">
-          <label>目标板</label>
+          <label data-i18n="top.board">目标板</label>
           <select id="selBoard" class="rog-select">
-            <option value="GIMBAL">云台板 GIMBAL</option>
-            <option value="CHASSIS">底盘板 CHASSIS</option>
+            <option value="GIMBAL" data-i18n="top.board.gimbal">云台板 GIMBAL</option>
+            <option value="CHASSIS" data-i18n="top.board.chassis">底盘板 CHASSIS</option>
           </select>
         </div>
         <div class="control-group">
-          <label>探针</label>
+          <label data-i18n="top.probe">探针</label>
           <select id="selProbe" class="rog-select wide"></select>
-          <button id="btnRefreshProbes" class="btn icon-btn" title="重新扫描探针">⟳</button>
+          <button id="btnRefreshProbes" class="btn icon-btn" data-i18n-title="top.probe.scan_title" title="重新扫描探针">⟳</button>
         </div>
 
-        <button id="btnConnect" class="btn btn-gold">连接 SWD</button>
-        <button id="btnDisconnect" class="btn btn-ghost" disabled>断开</button>
+        <button id="btnConnect" class="btn btn-gold" data-i18n="top.connect">连接 SWD</button>
+        <button id="btnDisconnect" class="btn btn-ghost" data-i18n="top.disconnect" disabled>断开</button>
       </div>
 
       <div class="top-status">
-        <span id="badgeSwd" class="pill pill-off">SWD 未连</span>
-        <span id="badgeIdentity" class="pill pill-warn" title="ELF 与板载固件签名核验">ELF 未校验</span>
+        <span id="badgeSwd" class="pill pill-off" data-i18n="top.swd_off">SWD 未连</span>
+        <span id="badgeIdentity" class="pill pill-warn" data-i18n="top.elf_unverified" data-i18n-title="top.elf_title" title="ELF 与板载固件签名核验">ELF 未校验</span>
         <span id="badgeMode" class="pill pill-dim">MODE: --</span>
-        <button id="btnEstop" class="btn btn-estop" title="快捷键 Space">
-          <span class="estop-dot"></span> 急停 [SPACE]
+        <button id="btnEstop" class="btn btn-estop" data-i18n-title="top.estop_title" title="快捷键 Space">
+          <span class="estop-dot"></span> <span data-i18n="top.estop">急停 [SPACE]</span>
+        </button>
+        <button id="btnOpenSettings" class="btn icon-btn btn-ghost settings-icon-btn" data-i18n-title="top.settings_title" title="设置：切换中英文 / 字体大小 / 系统字体" aria-label="Settings">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
         </button>
       </div>
     </header>
@@ -63,36 +112,36 @@
     <div class="workspace-body">
       <!-- Left Navigation Rail -->
       <aside class="sidebar">
-        <div class="nav-group-label">DEVICE &amp; FIRMWARE</div>
+        <div class="nav-group-label" data-i18n="nav.grp.device">DEVICE &amp; FIRMWARE</div>
         <button class="nav-item active" data-tab="dashboard">
-          <span class="nav-icon">◈</span><span>设备总览与烧录</span>
+          <span class="nav-icon">◈</span><span data-i18n="nav.tab.dashboard">设备总览与烧录</span>
         </button>
-        <div class="nav-group-label">CALIBRATION PIPELINE</div>
+        <div class="nav-group-label" data-i18n="nav.grp.calib">CALIBRATION PIPELINE</div>
         <button class="nav-item" data-tab="zero">
-          <span class="nav-icon">⌖</span><span>几何与零位/限位</span>
+          <span class="nav-icon">⌖</span><span data-i18n="nav.tab.zero">几何与零位/限位</span>
         </button>
         <button class="nav-item" data-tab="calib">
-          <span class="nav-icon">∿</span><span>重力 / 腿长自动标定</span>
+          <span class="nav-icon">∿</span><span data-i18n="nav.tab.calib">重力 / 腿长自动标定</span>
         </button>
-        <div class="nav-group-label">REALTIME TUNING</div>
+        <div class="nav-group-label" data-i18n="nav.grp.realtime">REALTIME TUNING</div>
         <button class="nav-item" data-tab="tuner">
-          <span class="nav-icon">⚙</span><span>实时调参与示波器</span>
+          <span class="nav-icon">⚙</span><span data-i18n="nav.tab.tuner">实时调参与示波器</span>
         </button>
         <button class="nav-item" data-tab="serial">
-          <span class="nav-icon">⇄</span><span>串口 / DM-IMU 工具</span>
+          <span class="nav-icon">⇄</span><span data-i18n="nav.tab.serial">串口 / DM-IMU 工具</span>
         </button>
-        <div class="nav-group-label">REPOSITORY &amp; GIT</div>
+        <div class="nav-group-label" data-i18n="nav.grp.repo">REPOSITORY &amp; GIT</div>
         <button class="nav-item" data-tab="git">
-          <span class="nav-icon">⎇</span><span>GitHub / 源码管理</span>
+          <span class="nav-icon">⎇</span><span data-i18n="nav.tab.git">GitHub / 源码管理</span>
         </button>
 
         <div class="sidebar-footer">
-          <div class="sys-stat-row"><span>任务状态</span><strong id="sideTaskState">空闲</strong></div>
+          <div class="sys-stat-row"><span data-i18n="side.task">任务状态</span><strong id="sideTaskState" data-i18n="side.idle">空闲</strong></div>
           <div class="progress-rail"><div id="sideProgressBar" class="progress-fill"></div></div>
-          <div class="sys-stat-row"><span>ELF 标签</span><strong id="sideElfTag">--</strong></div>
-          <div class="sys-stat-row"><span>MCU 标签</span><strong id="sideMcuTag">--</strong></div>
-          <div class="sys-stat-row"><span>GitHub</span><strong id="sideGitUser">未登录</strong></div>
-          <div class="sys-stat-row"><span>上位机版本</span><strong id="sideHostUpdate">--</strong></div>
+          <div class="sys-stat-row"><span data-i18n="side.elf">ELF 标签</span><strong id="sideElfTag">--</strong></div>
+          <div class="sys-stat-row"><span data-i18n="side.mcu">MCU 标签</span><strong id="sideMcuTag">--</strong></div>
+          <div class="sys-stat-row"><span>GitHub</span><strong id="sideGitUser">--</strong></div>
+          <div class="sys-stat-row"><span data-i18n="side.host_ver">上位机版本</span><strong id="sideHostUpdate">--</strong></div>
         </div>
       </aside>
 
@@ -105,12 +154,12 @@
         <section id="tab-dashboard" class="tab-pane active">
           <div class="section-header">
             <div>
-              <h2>设备仪表盘 &amp; 一键构建烧录</h2>
-              <p>实时无侵入 SWD 遥测监视、ELF ↔ MCU 身份签名校验与双板独立烧录控制</p>
+              <h2 data-i18n="dash.title">设备仪表盘 &amp; 一键构建烧录</h2>
+              <p data-i18n="dash.desc">实时无侵入 SWD 遥测监视、ELF ↔ MCU 身份签名校验与双板独立烧录控制</p>
             </div>
             <div class="btn-row">
-              <button id="btnKillOpenocd" class="btn btn-ghost">清理残留 OpenOCD</button>
-              <button id="btnBuildFlash" class="btn btn-red" title="先切换 robot_param.h 目标板宏并执行 CMake 编译，再烧录并验签">切换宏 + 编译并烧录当前板</button>
+              <button id="btnKillOpenocd" class="btn btn-ghost" data-i18n="dash.kill_ocd">清理残留 OpenOCD</button>
+              <button id="btnBuildFlash" class="btn btn-red" data-i18n="dash.build_flash" data-i18n-title="dash.build_flash_title" title="先切换 robot_param.h 目标板宏并执行 CMake 编译，再烧录并验签">切换宏 + 编译并烧录当前板</button>
             </div>
           </div>
 
@@ -121,7 +170,7 @@
           <div class="chamfer-card" id="motorStatusCard">
             <div class="card-head">
               <div>
-                <span class="card-title" id="motorCardTitle">对应板电机与关节实时状态</span>
+                <span class="card-title" id="motorCardTitle" data-i18n="dash.motor_title">对应板电机与关节实时状态</span>
                 <span class="pill pill-dim" id="motorCardSub" style="margin-left:8px">--</span>
               </div>
               <div class="btn-row" id="canBusHealthStrip">
@@ -135,30 +184,30 @@
           <div class="two-col">
             <div class="chamfer-card">
               <div class="card-head">
-                <span class="card-title">ELF 与片内固件核验 (JFT1 协议)</span>
-                <button id="btnInspectElf" class="btn btn-sm btn-ghost">刷新 ELF</button>
+                <span class="card-title" data-i18n="dash.elf_title">ELF 与片内固件核验 (JFT1 协议)</span>
+                <button id="btnInspectElf" class="btn btn-sm btn-ghost" data-i18n="dash.elf_refresh">刷新 ELF</button>
               </div>
               <div id="identityDetail" class="kv-grid"></div>
               <div class="card-actions">
-                <button id="btnBuildOnly" class="btn btn-ghost" title="先切换 robot_param.h 目标板宏，再执行 CMake 编译 Debug ELF（不烧录）">切换宏并仅编译 Debug ELF</button>
-                <button id="btnFlashOnly" class="btn btn-gold" title="直接烧录当前硬盘上已有的 ELF 文件（不自动改宏或重新编译）">仅烧录当前 ELF（不编译）</button>
+                <button id="btnBuildOnly" class="btn btn-ghost" data-i18n="dash.build_only" data-i18n-title="dash.build_only_title" title="先切换 robot_param.h 目标板宏，再执行 CMake 编译 Debug ELF（不烧录）">切换宏并仅编译 Debug ELF</button>
+                <button id="btnFlashOnly" class="btn btn-gold" data-i18n="dash.flash_only" data-i18n-title="dash.flash_only_title" title="直接烧录当前硬盘上已有的 ELF 文件（不自动改宏或重新编译）">仅烧录当前 ELF（不编译）</button>
               </div>
             </div>
 
             <div class="chamfer-card">
               <div class="card-head">
-                <span class="card-title">达妙 CAN 零点 / 清错快捷代理 (无需插拔 3-pin)</span>
-                <span class="pill pill-dim">仅 ZERO_FORCE 安全执行</span>
+                <span class="card-title" data-i18n="dash.dm_title">达妙 CAN 零点 / 清错快捷代理 (无需插拔 3-pin)</span>
+                <span class="pill pill-dim" data-i18n="dash.dm_badge">仅 ZERO_FORCE 安全执行</span>
               </div>
-              <p class="card-desc">通过已接入的 C 板 CAN 总线直接下发 <code>0xFE</code> 写零或 <code>0xFB</code> 清错指令。板内固件与上位机双重互锁，非零力模式自动拒绝执行。</p>
+              <p class="card-desc" data-i18n="dash.dm_desc">通过已接入的 C 板 CAN 总线直接下发 0xFE 写零或 0xFB 清错指令。板内固件与上位机双重互锁，非零力模式自动拒绝执行。</p>
               <div id="dmCanButtons" class="btn-wrap"></div>
             </div>
           </div>
 
           <div class="chamfer-card">
             <div class="card-head">
-              <span class="card-title">工作区配置回滚与历史备份</span>
-              <button id="btnRefreshBackups" class="btn btn-sm btn-ghost">刷新备份</button>
+              <span class="card-title" data-i18n="dash.backup_title">工作区配置回滚与历史备份</span>
+              <button id="btnRefreshBackups" class="btn btn-sm btn-ghost" data-i18n="dash.backup_refresh">刷新备份</button>
             </div>
             <div id="backupsList" class="backup-list"></div>
           </div>
@@ -168,8 +217,8 @@
         <section id="tab-zero" class="tab-pane">
           <div class="section-header">
             <div>
-              <h2>机械几何正解 · 零位对齐 · 限位标定</h2>
-              <p>SolidWorks 运动学自动提取、四腿贴地零点对齐、IMU 水平校验、云台极限手动推角记录</p>
+              <h2 data-i18n="zero.title">机械几何正解 · 零位对齐 · 限位标定</h2>
+              <p data-i18n="zero.desc">SolidWorks 运动学自动提取、四腿贴地零点对齐、IMU 水平校验、云台极限手动推角记录</p>
             </div>
           </div>
 
@@ -177,42 +226,42 @@
             <!-- Gimbal Pitch Limits -->
             <div class="chamfer-card">
               <div class="card-head">
-                <span class="card-title">云台 Pitch 机械极限扫描 (GIMBAL_ZERO_FORCE)</span>
-                <span class="pill pill-gold" id="pitchLimStatus">未开启</span>
+                <span class="card-title" data-i18n="zero.pitch_title">云台 Pitch 机械极限扫描 (GIMBAL_ZERO_FORCE)</span>
+                <span class="pill pill-gold" id="pitchLimStatus" data-i18n="zero.pitch_idle">未开启</span>
               </div>
-              <p class="card-desc">零力状态下手动轻掰云台至抬头与低头极限各停留 0.5s，上位机按 IMU 实测最大/最小值记录为 <code>PITCH_MIN_ANGLE</code> / <code>PITCH_MAX_ANGLE</code>。</p>
+              <p class="card-desc" data-i18n="zero.pitch_desc">零力状态下手动轻掰云台至抬头与低头极限各停留 0.5s，上位机按 IMU 实测最大/最小值记录为 PITCH_MIN_ANGLE / PITCH_MAX_ANGLE。</p>
               <div class="stat-strip">
-                <div><span>当前 IMU</span><strong id="limCurImu">-- °</strong></div>
-                <div><span>最小 (抬头)</span><strong id="limMinImu" class="text-cyan">-- °</strong></div>
-                <div><span>最大 (低头)</span><strong id="limMaxImu" class="text-gold">-- °</strong></div>
-                <div><span>样本数</span><strong id="limSamples">0</strong></div>
+                <div><span data-i18n="zero.cur_imu">当前 IMU</span><strong id="limCurImu">-- °</strong></div>
+                <div><span data-i18n="zero.min_imu">最小 (抬头)</span><strong id="limMinImu" class="text-cyan">-- °</strong></div>
+                <div><span data-i18n="zero.max_imu">最大 (低头)</span><strong id="limMaxImu" class="text-gold">-- °</strong></div>
+                <div><span data-i18n="zero.samples">样本数</span><strong id="limSamples">0</strong></div>
               </div>
               <div id="pitchLimCompare" class="table-box"></div>
               <div class="param-row">
-                <label>内缩安全余量 (°)<input id="inpPitchMargin" type="number" min="0" max="8" step="0.1" value="0.5" class="rog-input sm"/></label>
-                <button id="btnApplyPitchMargin" class="btn btn-sm btn-ghost">应用余量</button>
-                <span id="pitchMarginAppliedNote" class="pill pill-dim">生效余量: 0.50°</span>
+                <label><span data-i18n="zero.margin_lbl">内缩安全余量 (°)</span><input id="inpPitchMargin" type="number" min="0" max="8" step="0.1" value="0.5" class="rog-input sm"/></label>
+                <button id="btnApplyPitchMargin" class="btn btn-sm btn-ghost" data-i18n="zero.apply_margin">应用余量</button>
+                <span id="pitchMarginAppliedNote" class="pill pill-dim">--</span>
               </div>
-              <div id="pitchMarginZeroWarn" class="mini-note hidden" style="color:#fcd34d;border-color:var(--gold)">⚠ 提示：安全余量设为 0°（未保留防撞缓冲），仍可直接执行写入，但请注意连杆弹性形变与积分顶限位风险。</div>
+              <div id="pitchMarginZeroWarn" class="mini-note hidden" style="color:#fcd34d;border-color:var(--gold)" data-i18n="zero.margin_zero_warn">⚠ 提示：安全余量设为 0°（未保留防撞缓冲），仍可直接执行写入，但请注意连杆弹性形变与积分顶限位风险。</div>
               <div class="card-actions">
-                <button id="btnStartPitchLim" class="btn btn-gold">开始记录极限</button>
-                <button id="btnStopPitchLim" class="btn btn-ghost" disabled>结束记录</button>
-                <button id="btnSavePitchLim" class="btn btn-red" disabled>写入 robot_param.h</button>
+                <button id="btnStartPitchLim" class="btn btn-gold" data-i18n="zero.start_lim">开始记录极限</button>
+                <button id="btnStopPitchLim" class="btn btn-ghost" data-i18n="zero.stop_lim" disabled>结束记录</button>
+                <button id="btnSavePitchLim" class="btn btn-red" data-i18n="zero.save_rp" disabled>写入 robot_param.h</button>
               </div>
             </div>
 
             <!-- Chassis Leg Zero & IMU Flat -->
             <div class="chamfer-card">
               <div class="card-head">
-                <span class="card-title">底盘 LEG_CALIB 四腿零点 &amp; IMU 水平校准</span>
-                <button id="btnMeasureImuFlat" class="btn btn-sm btn-ghost">测水平地面 IMU</button>
+                <span class="card-title" data-i18n="zero.leg_title">底盘 LEG_CALIB 四腿零点 &amp; IMU 水平校准</span>
+                <button id="btnMeasureImuFlat" class="btn btn-sm btn-ghost" data-i18n="zero.imu_flat">测水平地面 IMU</button>
               </div>
-              <p class="card-desc">车体完全落至机械最低限位后，点击采集即可基于 <code>total_angle</code> 与 <code>LEG_TABLE[0].hip</code> 计算新 <code>LEG_CALIB[4].zero_deg</code>。</p>
-              <div id="imuFlatResult" class="mini-note">尚未测量底盘 IMU 水平偏差</div>
+              <p class="card-desc" data-i18n="zero.leg_desc">车体完全落至机械最低限位后，点击采集即可基于 total_angle 与 LEG_TABLE[0].hip 计算新 LEG_CALIB[4].zero_deg。</p>
+              <div id="imuFlatResult" class="mini-note" data-i18n="zero.imu_none">尚未测量底盘 IMU 水平偏差</div>
               <div id="legZeroTable" class="table-box"></div>
               <div class="card-actions">
-                <button id="btnCaptureLegZero" class="btn btn-gold">采集当前四腿零位</button>
-                <button id="btnSaveLegZero" class="btn btn-red" disabled>写入 chassis.c</button>
+                <button id="btnCaptureLegZero" class="btn btn-gold" data-i18n="zero.capture_leg">采集当前四腿零位</button>
+                <button id="btnSaveLegZero" class="btn btn-red" data-i18n="zero.save_ch" disabled>写入 chassis.c</button>
               </div>
             </div>
           </div>
@@ -220,15 +269,15 @@
           <!-- SW CAD Kinematics Card -->
           <div class="chamfer-card">
             <div class="card-head">
-              <span class="card-title">SolidWorks 图纸运动学提取 (LEG_TABLE 25点正逆解表)</span>
+              <span class="card-title" data-i18n="zero.sw_title">SolidWorks 图纸运动学提取 (LEG_TABLE 25点正逆解表)</span>
               <div class="btn-row">
-                <button id="btnSwExtractAna" class="btn btn-sm btn-ghost">解析快速重算</button>
-                <button id="btnSwExtractLive" class="btn btn-sm btn-gold">调用 SolidWorks COM 实测提取</button>
-                <button id="btnSaveLegTable" class="btn btn-sm btn-red" disabled>写入 chassis_leg.c</button>
+                <button id="btnSwExtractAna" class="btn btn-sm btn-ghost" data-i18n="zero.sw_ana">解析快速重算</button>
+                <button id="btnSwExtractLive" class="btn btn-sm btn-gold" data-i18n="zero.sw_live">调用 SolidWorks COM 实测提取</button>
+                <button id="btnSaveLegTable" class="btn btn-sm btn-red" data-i18n="zero.save_leg" disabled>写入 chassis_leg.c</button>
               </div>
             </div>
             <div class="inline-field">
-              <label>装配体目录:</label>
+              <label data-i18n="zero.sw_dir">装配体目录:</label>
               <input id="inpSwDir" type="text" class="rog-input flex1" />
             </div>
             <div class="two-col tight">
@@ -242,53 +291,53 @@
         <section id="tab-calib" class="tab-pane">
           <div class="section-header">
             <div>
-              <h2>双向自动扫角 / 扫高辨识</h2>
-              <p>上行+下行成对消迟滞（库仑摩擦对消），自动拟合云台 Pitch 重力参数与底盘四腿分腿 TAU_ARM 表</p>
+              <h2 data-i18n="calib.title">双向自动扫角 / 扫高辨识</h2>
+              <p data-i18n="calib.desc">上行+下行成对消迟滞（库仑摩擦对消），自动拟合云台 Pitch 重力参数与底盘四腿分腿 TAU_ARM 表</p>
             </div>
             <div class="btn-row">
-              <button id="btnAbortTask" class="btn btn-ghost">中止当前标定</button>
-              <button id="btnExportCalibCsv" class="btn btn-ghost">导出标定 CSV</button>
+              <button id="btnAbortTask" class="btn btn-ghost" data-i18n="calib.abort">中止当前标定</button>
+              <button id="btnExportCalibCsv" class="btn btn-ghost" data-i18n="calib.export">导出标定 CSV</button>
             </div>
           </div>
 
           <!-- Pitch Gravity Auto Sweep -->
           <div class="chamfer-card">
             <div class="card-head">
-              <span class="card-title">云台 Pitch 重力前馈双向扫角拟合</span>
-              <span class="pill pill-dim">自动临时屏蔽 s_pitch_g_kg · 完成后恢复</span>
+              <span class="card-title" data-i18n="calib.pg_title">云台 Pitch 重力前馈双向扫角拟合</span>
+              <span class="pill pill-dim" data-i18n="calib.pg_badge">自动临时屏蔽 s_pitch_g_kg · 完成后恢复</span>
             </div>
             <div class="param-row">
-              <label>下限 (°)<input id="pgMin" type="number" step="0.5" value="-30" class="rog-input sm"/></label>
-              <label>上限 (°)<input id="pgMax" type="number" step="0.5" value="5" class="rog-input sm"/></label>
-              <label>步进 (°)<input id="pgStep" type="number" step="0.5" value="2.5" class="rog-input sm"/></label>
-              <label>稳定 (ms)<input id="pgSettle" type="number" step="100" value="850" class="rog-input sm"/></label>
-              <label>最大力矩保护 (Nm)<input id="pgMaxTau" type="number" step="0.2" value="5.5" class="rog-input sm"/></label>
-              <button id="btnRunPitchGravity" class="btn btn-gold">开始双向扫角</button>
-              <button id="btnApplyPitchGravityRam" class="btn btn-ghost" disabled>先写 RAM 试跑</button>
-              <button id="btnSavePitchGravityCode" class="btn btn-red" disabled>写入 robot_param.h</button>
+              <label><span data-i18n="calib.pg_min">下限 (°)</span><input id="pgMin" type="number" step="0.5" value="-30" class="rog-input sm"/></label>
+              <label><span data-i18n="calib.pg_max">上限 (°)</span><input id="pgMax" type="number" step="0.5" value="5" class="rog-input sm"/></label>
+              <label><span data-i18n="calib.pg_step">步进 (°)</span><input id="pgStep" type="number" step="0.5" value="2.5" class="rog-input sm"/></label>
+              <label><span data-i18n="calib.pg_settle">稳定 (ms)</span><input id="pgSettle" type="number" step="100" value="850" class="rog-input sm"/></label>
+              <label><span data-i18n="calib.pg_max_tau">最大力矩保护 (Nm)</span><input id="pgMaxTau" type="number" step="0.2" value="5.5" class="rog-input sm"/></label>
+              <button id="btnRunPitchGravity" class="btn btn-gold" data-i18n="calib.pg_start">开始双向扫角</button>
+              <button id="btnApplyPitchGravityRam" class="btn btn-ghost" data-i18n="calib.pg_ram" disabled>先写 RAM 试跑</button>
+              <button id="btnSavePitchGravityCode" class="btn btn-red" data-i18n="zero.save_rp" disabled>写入 robot_param.h</button>
             </div>
             <div class="two-col tight">
               <canvas id="cvsPitchGravity" height="260"></canvas>
-              <div id="pitchGravityResult" class="fit-summary">等待运行云台 Pitch 重力标定...</div>
+              <div id="pitchGravityResult" class="fit-summary" data-i18n="calib.pg_wait">等待运行云台 Pitch 重力标定...</div>
             </div>
           </div>
 
           <!-- Chassis TAU_ARM Auto Sweep -->
           <div class="chamfer-card">
             <div class="card-head">
-              <span class="card-title">底盘分腿 TAU_ARM 双向扫高辨识 (含 Kv 弹簧项 + f_att 姿态力扣除)</span>
-              <span class="pill pill-dim">动态对齐当前 LEG_TABLE[25] 节点</span>
+              <span class="card-title" data-i18n="calib.ta_title">底盘分腿 TAU_ARM 双向扫高辨识 (含 Kv 弹簧项 + f_att 姿态力扣除)</span>
+              <span class="pill pill-dim" data-i18n="calib.ta_badge">动态对齐当前 LEG_TABLE[25] 节点</span>
             </div>
             <div class="param-row">
-              <label>簧上质量 M (kg)<input id="taMass" type="number" step="0.05" value="6.05" class="rog-input sm"/></label>
-              <label>高度点数<input id="taSteps" type="number" min="4" max="15" value="9" class="rog-input sm"/></label>
-              <label>稳态等待 (ms)<input id="taSettle" type="number" step="100" value="1600" class="rog-input sm"/></label>
-              <button id="btnRunTauArm" class="btn btn-gold">开始双向扫高</button>
-              <button id="btnSaveTauArmCode" class="btn btn-red" disabled>写入 chassis_leg.c</button>
+              <label><span data-i18n="calib.ta_mass">簧上质量 M (kg)</span><input id="taMass" type="number" step="0.05" value="6.05" class="rog-input sm"/></label>
+              <label><span data-i18n="calib.ta_steps">高度点数</span><input id="taSteps" type="number" min="4" max="15" value="9" class="rog-input sm"/></label>
+              <label><span data-i18n="calib.ta_settle">稳态等待 (ms)</span><input id="taSettle" type="number" step="100" value="1600" class="rog-input sm"/></label>
+              <button id="btnRunTauArm" class="btn btn-gold" data-i18n="calib.ta_start">开始双向扫高</button>
+              <button id="btnSaveTauArmCode" class="btn btn-red" data-i18n="zero.save_leg" disabled>写入 chassis_leg.c</button>
             </div>
             <div class="two-col tight">
               <canvas id="cvsTauArm" height="260"></canvas>
-              <div id="tauArmResult" class="fit-summary">等待运行底盘 TAU_ARM 标定...</div>
+              <div id="tauArmResult" class="fit-summary" data-i18n="calib.ta_wait">等待运行底盘 TAU_ARM 标定...</div>
             </div>
           </div>
         </section>
@@ -297,37 +346,37 @@
         <section id="tab-tuner" class="tab-pane">
           <div class="section-header">
             <div>
-              <h2>实时调参 · 多通道示波器 · 源码 Diff 固化</h2>
-              <p>悬停/运行状态下直接修改 SRAM 变量生效验证，确认手感后再预览 Diff 一键写回工程代码</p>
+              <h2 data-i18n="tuner.title">实时调参 · 多通道示波器 · 源码 Diff 固化</h2>
+              <p data-i18n="tuner.desc">悬停/运行状态下直接修改 SRAM 变量生效验证，确认手感后再预览 Diff 一键写回工程代码</p>
             </div>
             <div class="btn-row">
-              <button id="btnScopePause" class="btn btn-ghost">暂停波形</button>
-              <button id="btnScopeClear" class="btn btn-ghost">清空波形</button>
-              <button id="btnPreviewDiff" class="btn btn-gold">预览代码变更 Diff</button>
-              <button id="btnWriteTunedCode" class="btn btn-red">固化全部修改到源码</button>
+              <button id="btnScopePause" class="btn btn-ghost" data-i18n="tuner.pause">暂停波形</button>
+              <button id="btnScopeClear" class="btn btn-ghost" data-i18n="tuner.clear">清空波形</button>
+              <button id="btnPreviewDiff" class="btn btn-gold" data-i18n="tuner.preview">预览代码变更 Diff</button>
+              <button id="btnWriteTunedCode" class="btn btn-red" data-i18n="tuner.write_all">固化全部修改到源码</button>
             </div>
           </div>
 
           <div class="chamfer-card">
             <div class="card-head">
               <div class="btn-row">
-                <span class="card-title">多通道实时示波器 (SWD 无停机采集)</span>
-                <span id="scopeCountBadge" class="pill pill-dim">已选 0 路</span>
+                <span class="card-title" data-i18n="tuner.scope_title">多通道实时示波器 (SWD 无停机采集)</span>
+                <span id="scopeCountBadge" class="pill pill-dim" data-i18n="tuner.scope_cnt_init">已选 0 路</span>
               </div>
               <div class="btn-row">
-                <label class="git-check-row" style="font-size:11.5px" title="不同量纲(例如角度°与电流/rpm)同屏对比时开启各自归一化到 0~100% 视图">
+                <label class="git-check-row" data-i18n-title="tuner.scope_norm_title" title="不同量纲(例如角度°与电流/rpm)同屏对比时开启各自归一化到 0~100% 视图">
                   <input id="chkScopeNormalize" type="checkbox" />
-                  <span>各自独立量程</span>
+                  <span data-i18n="tuner.scope_norm">各自独立量程</span>
                 </label>
-                <button id="btnScopeResetCh" class="btn btn-sm btn-ghost">恢复默认通道</button>
-                <button id="btnScopeTogglePicker" class="btn btn-sm btn-ghost">收起变量列表 ▲</button>
+                <button id="btnScopeResetCh" class="btn btn-sm btn-ghost" data-i18n="tuner.scope_reset">恢复默认通道</button>
+                <button id="btnScopeTogglePicker" class="btn btn-sm btn-ghost" data-i18n="tuner.scope_hide">收起变量列表 ▲</button>
               </div>
             </div>
             <div class="scope-legend" id="scopeLegend"></div>
             <div id="scopePickerBox" class="scope-picker-box">
               <div class="scope-picker-bar">
-                <input id="inpScopeFilter" type="text" placeholder="筛选变量名 (如 q / tau / yaw / W3)..." class="rog-input" style="width:220px;padding:3px 8px;font-size:11px"/>
-                <span class="card-desc">单击任意变量即可加入或移出上方示波器（当前保留最近 180 帧全量快照，随时加选也能回看历史曲线）</span>
+                <input id="inpScopeFilter" type="text" data-i18n-placeholder="tuner.scope_filter_ph" placeholder="筛选变量名 (如 q / tau / yaw / W3)..." class="rog-input" style="width:16rem;padding:4px 8px"/>
+                <span class="card-desc" data-i18n="tuner.scope_hint">单击任意变量即可加入或移出上方示波器（当前保留最近 180 帧全量快照，随时加选也能回看历史曲线）</span>
               </div>
               <div id="scopeChannelGroups" class="scope-picker-groups"></div>
             </div>
@@ -342,16 +391,16 @@
         <section id="tab-serial" class="tab-pane">
           <div class="section-header">
             <div>
-              <h2>USB 串口 · DM-IMU-L1 协议直连 · 官方工具箱</h2>
-              <p>支持 DM-IMU-L1 Type-C 直连读数、1M CAN 模式配置与零偏校准；内置达妙官方上位机一键唤起</p>
+              <h2 data-i18n="serial.title">USB 串口 · DM-IMU-L1 协议直连 · 官方工具箱</h2>
+              <p data-i18n="serial.desc">支持 DM-IMU-L1 Type-C 直连读数、1M CAN 模式配置与零偏校准；内置达妙官方上位机一键唤起</p>
             </div>
           </div>
 
           <div class="two-col">
             <div class="chamfer-card">
               <div class="card-head">
-                <span class="card-title">DM-IMU-L1 / USB2TTL 串口控制台</span>
-                <button id="btnRefreshCom" class="btn btn-sm btn-ghost">刷新 COM</button>
+                <span class="card-title" data-i18n="serial.com_title">DM-IMU-L1 / USB2TTL 串口控制台</span>
+                <button id="btnRefreshCom" class="btn btn-sm btn-ghost" data-i18n="serial.refresh_com">刷新 COM</button>
               </div>
               <div class="param-row">
                 <select id="selCom" class="rog-select wide"></select>
@@ -360,42 +409,42 @@
                   <option value="460800">460800</option>
                   <option value="115200">115200</option>
                 </select>
-                <button id="btnOpenCom" class="btn btn-gold">打开串口</button>
-                <button id="btnCloseCom" class="btn btn-ghost" disabled>关闭</button>
+                <button id="btnOpenCom" class="btn btn-gold" data-i18n="serial.open">打开串口</button>
+                <button id="btnCloseCom" class="btn btn-ghost" data-i18n="serial.close" disabled>关闭</button>
               </div>
               <div class="stat-strip" id="dmImuLiveBox">
                 <div><span>Roll</span><strong id="imuRoll">--</strong></div>
                 <div><span>Pitch</span><strong id="imuPitch">--</strong></div>
                 <div><span>Yaw</span><strong id="imuYaw">--</strong></div>
-                <div><span>帧数</span><strong id="imuFrames">0</strong></div>
+                <div><span data-i18n="serial.frames">帧数</span><strong id="imuFrames">0</strong></div>
               </div>
               <div class="btn-wrap">
-                <button id="btnImuReadCfg" class="btn btn-ghost">读当前配置</button>
-                <button id="btnImuSetCan1M" class="btn btn-gold">一键配为 CAN 1Mbps + 保存</button>
-                <button id="btnImuGyroCal" class="btn btn-red">陀螺仪零偏校准 (~3.5s)</button>
-                <button id="btnImuYawZero" class="btn btn-ghost">当前 Yaw 置零</button>
-                <button id="btnImuReboot" class="btn btn-ghost">重启 IMU</button>
+                <button id="btnImuReadCfg" class="btn btn-ghost" data-i18n="serial.read_cfg">读当前配置</button>
+                <button id="btnImuSetCan1M" class="btn btn-gold" data-i18n="serial.cfg_can">一键配为 CAN 1Mbps + 保存</button>
+                <button id="btnImuGyroCal" class="btn btn-red" data-i18n="serial.gyro_cal">陀螺仪零偏校准 (~3.5s)</button>
+                <button id="btnImuYawZero" class="btn btn-ghost" data-i18n="serial.yaw_zero">当前 Yaw 置零</button>
+                <button id="btnImuReboot" class="btn btn-ghost" data-i18n="serial.reboot">重启 IMU</button>
               </div>
-              <div id="dmImuCfgDetail" class="mini-note">未读取 DM-IMU-L1 配置</div>
+              <div id="dmImuCfgDetail" class="mini-note" data-i18n="serial.cfg_none">未读取 DM-IMU-L1 配置</div>
             </div>
 
             <div class="chamfer-card">
               <div class="card-head">
-                <span class="card-title">达妙官方独立工具一键启动</span>
+                <span class="card-title" data-i18n="serial.tools_title">达妙官方独立工具一键启动</span>
               </div>
-              <p class="card-desc">改电机 CAN ID、固件升级或无 C 板独立测电机时可直接唤起官方工具；请避免与本上位机同时抢占同一串口。</p>
+              <p class="card-desc" data-i18n="serial.tools_desc">改电机 CAN ID、固件升级或无 C 板独立测电机时可直接唤起官方工具；请避免与本上位机同时抢占同一串口。</p>
               <div class="tool-cards">
                 <div class="tool-item">
-                  <div><strong>DMTool v2.2.4.0</strong><span>达妙 USB2CAN / 3-pin UART 调试助手</span></div>
-                  <button class="btn btn-gold" data-launch="dmTool">启动</button>
+                  <div><strong>DMTool v2.2.4.0</strong><span>USB2CAN / 3-pin UART</span></div>
+                  <button class="btn btn-gold" data-launch="dmTool" data-i18n="serial.launch">启动</button>
                 </div>
                 <div class="tool-item">
-                  <div><strong>DMTool v2.1.5.3 (Legacy)</strong><span>旧版电机调试工具备用</span></div>
-                  <button class="btn btn-ghost" data-launch="dmToolLegacy">启动</button>
+                  <div><strong>DMTool v2.1.5.3 (Legacy)</strong><span>Legacy Utility</span></div>
+                  <button class="btn btn-ghost" data-launch="dmToolLegacy" data-i18n="serial.launch">启动</button>
                 </div>
                 <div class="tool-item">
-                  <div><strong>dm-imu-upper.exe</strong><span>达妙 IMU 官方上位机</span></div>
-                  <button class="btn btn-gold" data-launch="dmImuUpper">启动</button>
+                  <div><strong>dm-imu-upper.exe</strong><span>DM-IMU Official Suite</span></div>
+                  <button class="btn btn-gold" data-launch="dmImuUpper" data-i18n="serial.launch">启动</button>
                 </div>
               </div>
             </div>
@@ -403,8 +452,8 @@
 
           <div class="chamfer-card">
             <div class="card-head">
-              <span class="card-title">系统与 OpenOCD / 构建 / 标定终端日志</span>
-              <button id="btnClearLogs" class="btn btn-sm btn-ghost">清空</button>
+              <span class="card-title" data-i18n="serial.log_title">系统与 OpenOCD / 构建 / 标定终端日志</span>
+              <button id="btnClearLogs" class="btn btn-sm btn-ghost" data-i18n="serial.log_clear">清空</button>
             </div>
             <pre id="logConsole" class="log-console"></pre>
           </div>
@@ -414,12 +463,12 @@
         <section id="tab-git" class="tab-pane">
           <div class="section-header">
             <div>
-              <h2>GitHub 仓库 · VS Code 源码管理 · GitLens 提交图</h2>
-              <p>需先完成 GitHub 身份验证方可查看私有仓库详情、提交记录与执行 Fetch / Pull / Commit / Push</p>
+              <h2 data-i18n="git.title">GitHub 仓库 · VS Code 源码管理 · GitLens 提交图</h2>
+              <p data-i18n="git.desc">需先完成 GitHub 身份验证方可查看私有仓库详情、提交记录与执行 Fetch / Pull / Commit / Push</p>
             </div>
             <div id="gitHeaderUserBox" class="btn-row hidden">
               <span id="gitUserPill" class="pill pill-ok">@--</span>
-              <button id="btnGitLogout" class="btn btn-sm btn-ghost">退出登录</button>
+              <button id="btnGitLogout" class="btn btn-sm btn-ghost" data-i18n="git.logout">退出登录</button>
             </div>
           </div>
 
@@ -431,30 +480,30 @@
                   <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55 0-.27-.01-1.17-.01-2.12-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.69 1.25 3.35.95.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18.92-.25 1.9-.38 2.88-.38.98 0 1.96.13 2.88.38 2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14 0 1.54-.01 2.79-.01 3.17 0 .31.21.66.79.55C20.21 21.39 23.5 17.08 23.5 12 23.5 5.65 18.35.5 12 .5z"/>
                 </svg>
                 <div>
-                  <div class="card-title" style="font-size:16px">登录 GitHub 以解锁 Jellyfish 仓库与 Git 管理</div>
-                  <div class="card-desc" id="gitPreviewMeta">检测工作区仓库中...</div>
+                  <div class="card-title" style="font-size:1.14rem" data-i18n="git.login_title">登录 GitHub 以解锁 Jellyfish 仓库与 Git 管理</div>
+                  <div class="card-desc" id="gitPreviewMeta" data-i18n="git.login_detect">检测工作区仓库中...</div>
                 </div>
               </div>
 
-              <div class="mini-note">安全门禁：未登录状态下不会读取分支提交树、私有仓库详情或执行推送操作。认证将实时向 <code>api.github.com/user</code> 校验。</div>
+              <div class="mini-note" data-i18n="git.login_note">安全门禁：未登录状态下不会读取分支提交树、私有仓库详情或执行推送操作。认证将实时向 api.github.com/user 校验。</div>
 
               <div class="btn-wrap">
-                <button id="btnGitLoginBrowser" class="btn btn-red">GitHub 浏览器 OAuth 登录 (推荐)</button>
-                <button id="btnGitLoginGcm" class="btn btn-gold">使用本机 Git Credential Manager 登录</button>
+                <button id="btnGitLoginBrowser" class="btn btn-red" data-i18n="git.login_oauth">GitHub 浏览器 OAuth 登录 (推荐)</button>
+                <button id="btnGitLoginGcm" class="btn btn-gold" data-i18n="git.login_gcm">使用本机 Git Credential Manager 登录</button>
               </div>
 
               <div class="git-pat-box">
-                <label class="card-desc" for="inpGitPat">或输入 GitHub Personal Access Token (需勾选 <code>repo</code> 权限):</label>
+                <label class="card-desc" for="inpGitPat" data-i18n="git.login_pat_lbl">或输入 GitHub Personal Access Token (需勾选 repo 权限):</label>
                 <div class="inline-field">
                   <input id="inpGitPat" type="password" placeholder="ghp_xxxxxxxxxxxxxxxxxxxx 或 github_pat_..." class="rog-input flex1"/>
-                  <button id="btnGitLoginPat" class="btn btn-gold">Token 验证登录</button>
-                  <button id="btnGitOpenPatPage" class="btn btn-ghost">生成 Token ↗</button>
+                  <button id="btnGitLoginPat" class="btn btn-gold" data-i18n="git.login_pat_btn">Token 验证登录</button>
+                  <button id="btnGitOpenPatPage" class="btn btn-ghost" data-i18n="git.login_pat_gen">生成 Token ↗</button>
                 </div>
               </div>
 
               <label class="git-check-row">
                 <input id="chkGitRemember" type="checkbox" checked />
-                <span>记住本机登录状态（使用 Windows DPAPI 对当前用户加密保存）</span>
+                <span data-i18n="git.login_remember">记住本机登录状态（使用 Windows DPAPI 对当前用户加密保存）</span>
               </label>
             </div>
           </div>
@@ -466,49 +515,49 @@
               <div class="git-repo-strip">
                 <div class="git-target-switch">
                   <button id="btnTargetFirmware" class="repo-tab active" title="管理 D:\Common_Project\suspension_infantry 固件分支 (chassis/sim/...)">🔧 固件代码仓库 (chassis/...)</button>
-                  <button id="btnTargetHost" class="repo-tab" title="管理 D:\Jellyfish_Tuner 上位机源码分支 (Host_Win)">🖥 上位机仓库 (Host_Win)</button>
+                  <button id="btnTargetHost" class="repo-tab" data-i18n="git.target_host" title="管理 D:\Jellyfish_Tuner 上位机源码分支 (Host_Win)">🖥 上位机仓库 (Host_Win)</button>
                 </div>
                 <div class="btn-row">
-                  <label class="git-check-row" style="font-size:11px" title="如果本地上位机有未提交改动，更新前自动 stash 保存并再恢复">
+                  <label id="lblHostAutoStash" class="git-check-row hidden" title="Auto stash before pull">
                     <input id="chkHostAutoStash" type="checkbox" />
-                    <span>更新前自动 Stash</span>
+                    <span data-i18n="git.auto_stash">更新前自动 Stash</span>
                   </label>
-                  <button id="btnHostCheckUpdate" class="btn btn-sm btn-ghost">检查 Host_Win 更新</button>
-                  <button id="btnHostPullUpdate" class="btn btn-sm btn-gold">⬇ 下拉 Host_Win 并自动重启上位机</button>
-                  <button id="btnGitOpenRepo" class="btn btn-sm btn-ghost">在 GitHub 打开 ↗</button>
-                  <button id="btnGitRefreshAll" class="btn btn-sm btn-ghost">⟳ 刷新</button>
+                  <button id="btnHostCheckUpdate" class="btn btn-sm btn-ghost">检查当前分支更新</button>
+                  <button id="btnHostPullUpdate" class="btn btn-sm btn-gold hidden" data-i18n="git.host_pull">⬇ 下拉 Host_Win 并自动重启上位机</button>
+                  <button id="btnGitOpenRepo" class="btn btn-sm btn-ghost" data-i18n="git.open_repo">在 GitHub 打开 ↗</button>
+                  <button id="btnGitRefreshAll" class="btn btn-sm btn-ghost" data-i18n="git.refresh_all">⟳ 刷新</button>
                 </div>
               </div>
 
               <div class="git-repo-strip" style="padding-top:4px">
                 <div class="git-repo-ident" id="gitRepoMeta">
                   <strong class="text-gold">CwaysY/Jellyfish</strong>
-                  <span class="pill pill-dim">加载仓库信息...</span>
+                  <span class="pill pill-dim">--</span>
                 </div>
-                <span id="hostUpdateStatusPill" class="pill pill-dim">Host_Win: 待检测</span>
+                <span id="hostUpdateStatusPill" class="pill pill-dim">--</span>
               </div>
 
               <div class="git-cmd-toolbar">
                 <div class="control-group">
-                  <label>当前分支</label>
+                  <label data-i18n="git.branch_cur">当前分支</label>
                   <select id="selGitBranch" class="rog-select wide"></select>
-                  <button id="btnGitCheckout" class="btn btn-sm btn-ghost">切换</button>
-                  <button id="btnGitDeleteBranch" class="btn btn-sm btn-ghost" title="仅允许删除 0 个独有未合并提交的空分支">🗑 删除空分支</button>
+                  <button id="btnGitCheckout" class="btn btn-sm btn-ghost" data-i18n="git.checkout">切换</button>
+                  <button id="btnGitDeleteBranch" class="btn btn-sm btn-ghost" data-i18n="git.del_branch">🗑 删除空分支</button>
                 </div>
                 <div class="control-group">
-                  <input id="inpGitNewBranch" type="text" placeholder="新分支名..." class="rog-input" style="width:125px"/>
-                  <label class="git-check-row" style="font-size:11px" title="新建本地分支的同时同步推送创建到 GitHub 远端 origin">
+                  <input id="inpGitNewBranch" type="text" data-i18n-placeholder="git.new_branch_ph" placeholder="新分支名..." class="rog-input" style="width:9rem"/>
+                  <label class="git-check-row">
                     <input id="chkGitCreateSyncRemote" type="checkbox" checked />
-                    <span>同步建到远端</span>
+                    <span data-i18n="git.sync_remote">同步建到远端</span>
                   </label>
-                  <button id="btnGitCreateBranch" class="btn btn-sm btn-ghost">+ 新建分支</button>
+                  <button id="btnGitCreateBranch" class="btn btn-sm btn-ghost" data-i18n="git.create_branch">+ 新建分支</button>
                 </div>
                 <span id="gitSyncBadge" class="pill pill-dim">↑0 ↓0</span>
                 <div class="btn-row" style="margin-left:auto">
                   <button id="btnGitFetch" class="btn btn-sm btn-ghost">Fetch</button>
                   <button id="btnGitPull" class="btn btn-sm btn-gold">Pull ↓</button>
                   <button id="btnGitPush" class="btn btn-sm btn-red">Push ↑</button>
-                  <button id="btnGitStash" class="btn btn-sm btn-ghost">Stash 暂存</button>
+                  <button id="btnGitStash" class="btn btn-sm btn-ghost" data-i18n="git.stash">Stash 暂存</button>
                   <button id="btnGitStashPop" class="btn btn-sm btn-ghost">Stash Pop</button>
                 </div>
               </div>
@@ -519,38 +568,38 @@
               <!-- Left: Source Control -->
               <div class="chamfer-card git-scm-pane">
                 <div class="card-head">
-                  <span class="card-title">源代码管理 (Source Control)</span>
-                  <span id="gitDirtyBadge" class="pill pill-dim">0 更改</span>
+                  <span class="card-title" data-i18n="git.scm_title">源代码管理 (Source Control)</span>
+                  <span id="gitDirtyBadge" class="pill pill-dim">0</span>
                 </div>
 
-                <textarea id="inpGitCommitMsg" class="git-commit-box" rows="3" placeholder="输入 Commit 消息（支持 Ctrl+Enter 直接提交）..."></textarea>
+                <textarea id="inpGitCommitMsg" class="git-commit-box" rows="3" data-i18n-placeholder="git.commit_ph" placeholder="输入 Commit 消息（支持 Ctrl+Enter 直接提交）..."></textarea>
 
                 <div class="git-commit-actions">
-                  <label class="git-check-row" style="font-size:11px">
+                  <label class="git-check-row">
                     <input id="chkGitAmend" type="checkbox" />
-                    <span>Amend 上次提交</span>
+                    <span data-i18n="git.amend">Amend 上次提交</span>
                   </label>
                   <div class="btn-row">
-                    <button id="btnGitCommit" class="btn btn-sm btn-gold" title="仅提交已暂存 (Staged) 更改">✓ Commit</button>
-                    <button id="btnGitCommitAll" class="btn btn-sm btn-red" title="自动 git add -A 后 Commit">⚡ 全部暂存并 Commit</button>
+                    <button id="btnGitCommit" class="btn btn-sm btn-gold" data-i18n="git.commit">✓ Commit</button>
+                    <button id="btnGitCommitAll" class="btn btn-sm btn-red" data-i18n="git.commit_all">⚡ 全部暂存并 Commit</button>
                   </div>
                 </div>
 
                 <div class="git-tree-scroll">
                   <div class="git-sec-head">
-                    <span>已暂存更改 (<strong id="gitStagedCnt">0</strong>)</span>
-                    <button id="btnGitUnstageAll" class="btn-mini" title="全部取消暂存">－ 全部撤回</button>
+                    <span><span data-i18n="git.staged">已暂存更改</span> (<strong id="gitStagedCnt">0</strong>)</span>
+                    <button id="btnGitUnstageAll" class="btn-mini" data-i18n="git.unstage_all">－ 全部撤回</button>
                   </div>
                   <div id="gitStagedList" class="git-file-list"></div>
 
                   <div class="git-sec-head">
-                    <span>未暂存 / 新增更改 (<strong id="gitChangedCnt">0</strong>)</span>
-                    <button id="btnGitStageAll" class="btn-mini" title="全部暂存 git add -A">＋ 全部暂存</button>
+                    <span><span data-i18n="git.changed">未暂存 / 新增更改</span> (<strong id="gitChangedCnt">0</strong>)</span>
+                    <button id="btnGitStageAll" class="btn-mini" data-i18n="git.stage_all">＋ 全部暂存</button>
                   </div>
                   <div id="gitChangedList" class="git-file-list"></div>
 
                   <div class="git-sec-head">
-                    <span>储藏栈 Stashes (<strong id="gitStashCnt">0</strong>)</span>
+                    <span><span data-i18n="git.stashes">储藏栈 Stashes</span> (<strong id="gitStashCnt">0</strong>)</span>
                   </div>
                   <div id="gitStashList" class="git-file-list"></div>
                 </div>
@@ -561,14 +610,14 @@
                 <div class="chamfer-card git-graph-card">
                   <div class="card-head">
                     <div>
-                      <span class="card-title">GitLens 提交历史图 (Commit Graph)</span>
+                      <span class="card-title" data-i18n="git.graph_title">GitLens 提交历史图 (Commit Graph)</span>
                       <span id="gitGraphCount" class="pill pill-dim" style="margin-left:8px">--</span>
                     </div>
                     <div class="btn-row">
-                      <input id="inpGitSearch" type="text" placeholder="搜索 commit 信息..." class="rog-input" style="width:165px"/>
-                      <label class="git-check-row" style="font-size:11.5px">
+                      <input id="inpGitSearch" type="text" data-i18n-placeholder="git.search_ph" placeholder="搜索 commit 信息..." class="rog-input" style="width:12rem"/>
+                      <label class="git-check-row">
                         <input id="chkGitAllBranches" type="checkbox" checked />
-                        <span>全部分支 (--all)</span>
+                        <span data-i18n="git.all_branches">全部分支 (--all)</span>
                       </label>
                     </div>
                   </div>
@@ -577,11 +626,11 @@
 
                 <div class="chamfer-card git-diff-card">
                   <div class="card-head">
-                    <span class="card-title" id="gitInspectorTitle">Commit 详情 / 文件 Diff</span>
-                    <span id="gitInspectorMeta" class="pill pill-dim">点击左侧文件或上方提交节点查看</span>
+                    <span class="card-title" id="gitInspectorTitle" data-i18n="git.inspector_title">Commit 详情 / 文件 Diff</span>
+                    <span id="gitInspectorMeta" class="pill pill-dim" data-i18n="git.inspector_meta">点击左侧文件或上方提交节点查看</span>
                   </div>
                   <div id="gitInspectorFiles" class="git-commit-files hidden"></div>
-                  <pre id="gitDiffView" class="git-diff-view">点击任意变更文件或 GitLens 提交节点以预览完整变更与代码 Diff。</pre>
+                  <pre id="gitDiffView" class="git-diff-view" data-i18n="git.inspector_empty">点击任意变更文件或 GitLens 提交节点以预览完整变更与代码 Diff。</pre>
                   <div id="gitCmdHistory" class="git-cmd-strip"></div>
                 </div>
               </div>
@@ -594,18 +643,18 @@
     <!-- Persistent Bottom Operation & Live Log Bar (visible on ALL tabs) -->
     <div id="miniLogDrawer" class="mini-log-drawer hidden">
       <div class="mini-log-head">
-        <span>实时系统 / OpenOCD / 编译 / 标定日志</span>
+        <span data-i18n="log.drawer_title">实时系统 / OpenOCD / 编译 / 标定日志</span>
         <div class="btn-row">
-          <button id="btnClearMiniLog" class="btn btn-sm btn-ghost">清空日志</button>
-          <button id="btnCloseMiniLog" class="btn btn-sm btn-ghost">收起 ▼</button>
+          <button id="btnClearMiniLog" class="btn btn-sm btn-ghost" data-i18n="log.clear">清空日志</button>
+          <button id="btnCloseMiniLog" class="btn btn-sm btn-ghost" data-i18n="log.hide">收起 ▼</button>
         </div>
       </div>
       <pre id="miniLogConsole" class="mini-log-body"></pre>
     </div>
     <footer id="bottomLogBar" class="bottom-bar">
-      <span id="actState" class="act-pill">就绪</span>
-      <span id="lastLogLine" class="last-log">等待操作...</span>
-      <button id="btnToggleMiniLog" class="btn btn-sm btn-ghost">实时日志 ▲</button>
+      <span id="actState" class="act-pill" data-i18n="log.ready">就绪</span>
+      <span id="lastLogLine" class="last-log" data-i18n="log.waiting">等待操作...</span>
+      <button id="btnToggleMiniLog" class="btn btn-sm btn-ghost" data-i18n="log.toggle_up">实时日志 ▲</button>
     </footer>
   </div>
 
@@ -616,17 +665,85 @@
   <div id="diffModal" class="modal hidden">
     <div class="chamfer-card modal-box">
       <div class="card-head">
-        <span class="card-title" id="modalTitle">代码变更预览</span>
-        <button id="btnCloseModal" class="btn btn-sm btn-ghost">关闭</button>
+        <span class="card-title" id="modalTitle" data-i18n="modal.diff_title">代码变更预览</span>
+        <button id="btnCloseModal" class="btn btn-sm btn-ghost" data-i18n="modal.close">关闭</button>
       </div>
       <div id="modalBody" class="modal-body"></div>
       <div class="card-actions">
-        <button id="btnModalCancel" class="btn btn-ghost">取消</button>
-        <button id="btnModalConfirm" class="btn btn-red">确认写入并备份</button>
+        <button id="btnModalCancel" class="btn btn-ghost" data-i18n="modal.cancel">取消</button>
+        <button id="btnModalConfirm" class="btn btn-red" data-i18n="modal.confirm">确认写入并备份</button>
       </div>
     </div>
   </div>
 
+  <!-- Display / Language / Font Settings Modal -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="chamfer-card settings-modal-box">
+      <div class="card-head">
+        <span class="card-title" data-i18n="set.title">界面与显示设置</span>
+        <button id="btnCloseSettings" class="btn btn-sm btn-ghost" data-i18n="modal.close">关闭</button>
+      </div>
+
+      <div class="settings-stack">
+        <div class="settings-group">
+          <div class="settings-group-head">
+            <div>
+              <div class="settings-group-title" data-i18n="set.lang_lbl">界面语言 / Language</div>
+              <div class="settings-group-desc" data-i18n="set.lang_desc">即时切换全界面中英文显示，不影响当前连接与调试数据</div>
+            </div>
+            <div class="seg-switch" id="langSwitch">
+              <button type="button" class="seg-btn active" data-lang-opt="zh">简体中文</button>
+              <button type="button" class="seg-btn" data-lang-opt="en">English</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="settings-group-head">
+            <div>
+              <div class="settings-group-title" data-i18n="set.size_lbl">字体大小 / Font Size</div>
+              <div class="settings-group-desc" data-i18n="set.size_desc">按需放大或缩小全界面文字与图表标注（自动适配 100%~200% 系统缩放）</div>
+            </div>
+            <span id="lblFontSizeVal" class="pill pill-gold">14 px (100%)</span>
+          </div>
+          <div class="font-size-bar">
+            <input id="rngFontSize" type="range" min="12" max="20" step="1" value="14" />
+            <div class="btn-row">
+              <button type="button" class="btn btn-sm btn-ghost" data-font-preset="12" data-i18n="set.size_compact">紧凑 12px</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-font-preset="14" data-i18n="set.size_default">标准 14px</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-font-preset="16" data-i18n="set.size_large">放大 16px</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-font-preset="18" data-i18n="set.size_xl">超大 18px</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="settings-group-head">
+            <div>
+              <div class="settings-group-title" data-i18n="set.font_lbl">系统字体 / Font Family</div>
+              <div class="settings-group-desc" id="lblFontDetectedInfo" data-i18n="set.font_desc">自动识别本机已安装的高清晰系统字体，也可手动指定</div>
+            </div>
+            <select id="selUiFont" class="rog-select wide" title="Font Family"></select>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="settings-group-title" data-i18n="set.preview_lbl">实时排版预览</div>
+          <div class="font-preview-box">
+            <div data-i18n="set.preview_text">悬架哨兵 Pitch = -12.34° | 髋角 q[0] = -60.5° | 状态: 就绪 Ready (123.45 Nm)</div>
+            <div class="font-preview-mono">[MONO] branch=chassis | JFT1 ✓ SENTRY/CHASSIS | 0x2000a548</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card-actions" style="justify-content:flex-end">
+        <button id="btnResetSettings" class="btn btn-ghost" data-i18n="set.reset">恢复默认</button>
+        <button id="btnDoneSettings" class="btn btn-gold" data-i18n="set.done">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/i18n.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
