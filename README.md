@@ -1,30 +1,107 @@
 # Jellyfish Tuner
 
-> **开源仓库**：欢迎机械和硬件同学下载使用。
+> **开源仓库**：[`CwaysY/Jellyfish_Tuner`](https://github.com/CwaysY/Jellyfish_Tuner)（`Host_Win` 分支）。欢迎机械、硬件和电控同学下载使用。
 
-面向 `suspension_infantry`（哨兵 `SENTRY` / 1步兵 `FIRST` / 8步兵 `EIGHTH`）的桌面调参与标定上位机。
+面向 `suspension_infantry`（哨兵 `SENTRY` / 1步兵 `FIRST` / 8步兵 `EIGHTH`）的桌面 SWD 实时观测、调参、标定与固件烧录上位机。
 
-> **编译与烧录（仅使用openOCD观测数据则无需观看）**：`切换宏 + 编译并烧录` 会先切换 `robot_param.h` 板型宏，再自动调用 VS Code STM32Cube 扩展的 `cube-cmake --build build/Debug --`（与 VS Code 内编译同一套命令/产物）编译 `build/Debug/basic_framework.elf.elf`，随后烧录并验签；`烧录 build/Debug 当前 ELF` 则只读取现有 ELF，不编译、不改源码。
+## 一、给机械 / 硬件同学：只观测（无需固件源码，无需安装工具链）
 
-## 目录结构
-- [`JellyfishTuner.exe`](file:///D:/Jellyfish_Tuner/JellyfishTuner.exe): 独立桌面窗口启动器（自动拉起 Node 后端与独立 WebView 窗口，关闭窗口自动回收所有子进程）。
-- [`data/config.json`](file:///D:/Jellyfish_Tuner/data/config.json): 工程、工具链（OpenOCD / ARM-GCC / CMake）、CAD 图纸目录及官方桌面助手路径配置。
-- [`backend/elf_inspector.js`](file:///D:/Jellyfish_Tuner/backend/elf_inspector.js): DWARF 符号表/结构体偏移/字节类型解析及 `JFT1` 固件身份提取（按 ELF SHA256 缓存）。
-- [`backend/openocd_client.js`](file:///D:/Jellyfish_Tuner/backend/openocd_client.js): DAP-Link / ST-Link / J-Link 扫描、残留 OpenOCD 清理、Tcl 6666 无停机合并读写与一键烧录。
-- [`backend/calibrator.js`](file:///D:/Jellyfish_Tuner/backend/calibrator.js): 全局急停（`Space`）、C 板代理 DM CAN `0xFE/0xFB`、Pitch 限位记录、Pitch 重力双向消迟滞拟合、四腿零点 & `TAU_ARM` 双向辨识、`leg_table_sw.ps1` 提取。
-- [`backend/config_manager.js`](file:///D:/Jellyfish_Tuner/backend/config_manager.js): 限定 `#if defined(ROBOT_CAR_<CAR>)` 区块的安全写码器与自动备份/回滚系统（`D:\Jellyfish_Tuner\backups`）。
-- [`bin/serial_bridge.exe`](file:///D:/Jellyfish_Tuner/bin/serial_bridge.exe) + [`backend/dm_imu_protocol.js`](file:///D:/Jellyfish_Tuner/backend/dm_imu_protocol.js): DM-IMU-L1 USB CDC 直连与一键 CAN 1Mbps/陀螺零偏校准。
-- [`backend/github_manager.js`](file:///D:/Jellyfish_Tuner/backend/github_manager.js) + [`scripts/update_and_restart.ps1`](file:///D:/Jellyfish_Tuner/scripts/update_and_restart.ps1): GitHub 登录鉴权、VS Code 源码管理、GitLens 提交图，以及与固件代码完全解耦的 `Host_Win` 分支自更新（仓库：`CwaysY/Jellyfish_Tuner`）。
+上位机目录已经内置了只观测所需的全部文件：
 
-## 新电脑部署 / 下拉更新 (`Host_Win` 解耦分支)
-- **仅克隆上位机分支**:
+- **便携版 Node.js**：`bin\node\node.exe`（无需另外安装 Node.js）；
+- **OpenOCD**：`bin\tools\openocd\bin\openocd.exe`（含 `openocd\scripts`，自动识别为“内置组件”，无需配置 PATH）；
+- **云台 / 底盘板 ELF 及预解析缓存**：
+  - `data\firmware\gimbal\basic_framework.elf.elf`
+  - `data\firmware\chassis\basic_framework.elf.elf`
+  - `data\elf_cache\<ELF SHA256 前16位>.json`（已由开发机提前解析好符号地址与结构体偏移，观测端不需要 `arm-none-eabi-gdb / nm`）。
+
+### 1. 下载与启动
+
+1. 打开 GitHub 仓库页面：<https://github.com/CwaysY/Jellyfish_Tuner>，点击 **Code → Download ZIP** 下载最新压缩包并完整解压；或者：
+   ```powershell
+   git clone -b Host_Win --single-branch https://github.com/CwaysY/Jellyfish_Tuner.git D:\Jellyfish_Tuner
+   ```
+2. 双击根目录的 [`Start_JellyfishTuner.bat`](Start_JellyfishTuner.bat)。首次启动会自动使用 Windows 自带的 .NET Framework 4.x `csc.exe` 编译 `JellyfishTuner.exe` 与 `bin\serial_bridge.exe`，然后打开上位机窗口；之后每次启动也会自动重新编译这两个 exe，保证与源码一致。
+3. 不需要安装 Node.js、CMake、Ninja、ARM-GCC 或 OpenOCD；只要 Windows 10/11 自带 Microsoft Edge 和 .NET Framework 4.x 即可。
+4. 首次启动会自动生成 `data\config.json`（来自 `config.example.json`）。其中 `workspaceDir` / `elfPath` 等路径是开发机的固件工程路径；**只观测时可以忽略**，上位机会自动回退到 `data\firmware` 里内置的对应板型 ELF。
+
+### 2. 只观测的操作步骤
+
+1. 插上 CMSIS-DAP / DAP-Link 调试器（USB）。
+2. 打开上位机，在顶部选择**目标板**：`云台板 GIMBAL` 或 `底盘板 CHASSIS`（必须与当前连接的板子一致），探针下拉框保持默认即可（只有 1 个探针时自动选中）。
+3. 点击 **连接 SWD**。
+   - 如果弹出“工具链缺失警告”（例如缺少 `arm-none-eabi-gdb / nm` 或 VS Code 扩展）：**忽略即可**，只观测不需要它们，程序会继续连接；
+   - 如果提示找不到 ELF：确认顶部选择的板型与仓库中 `data\firmware` 下的 ELF 对应，并确认下载的是最新 `Host_Win` 分支。
+4. 连接成功后即可在仪表盘、曲线、电机状态、参数页面实时查看数据；按空格键可触发软件急停。
+5. 若提示探针未检测到：点击探针选择框旁的刷新按钮；CMSIS-DAP v2 调试器在部分新电脑上需要先用 Zadig 安装一次 **WinUSB** 驱动（CMSIS-DAP v1 HID 模式免驱）。
+
+> 观测只需要“调试器 + OpenOCD + 与板内固件匹配的 ELF/解析缓存”，不需要 `workspaceDir` 固件源码，也不需要编译工具链。
+
+## 二、工具链检测与目录扫描
+
+工具链检测支持以下工具：
+
+| 工具 | 用途 | 说明 |
+|---|---|---|
+| `openocd.exe` | 观测 / 烧录 | **已内置**于 `bin\tools\openocd\bin\openocd.exe`，自动优先识别（显示“内置组件”） |
+| `arm-none-eabi-gdb.exe` / `arm-none-eabi-nm.exe` | 解析新 ELF 的 DWARF 符号与偏移 | 内置两板 ELF 已有预解析缓存；只有新编译/未缓存的 ELF 才需要 |
+| VS Code STM32Cube 扩展（`cube-cmake.exe` + `cube.exe`） | 编译固件 | 自动检测本机 `~/.vscode/extensions` 下的 STM32Cube 扩展，优先使用与 VS Code 相同的 `cube-cmake --build build/Debug --` |
+| `cmake.exe` / `ninja.exe` / `arm-none-eabi-gcc.exe` / `arm-none-eabi-readelf.exe` | 编译回退 / 可选工具 | 仅作为无 VS Code 扩展时的回退检测 |
+
+### 检测顺序与扫描说明
+
+- 优先级：**本次手动扫描目录** > **上位机内置组件** > `data/config.json` 配置 > 系统 PATH。
+- 在【工具链检查】中点击 **📂 选择文件夹扫描** 会弹出独立的 Windows“浏览文件夹”资源管理器对话框（置顶显示，不会藏到 Edge 窗口后面），**默认打开上位机根目录**（即 `Jellyfish_Tuner` 所在目录）；也可以直接点击“扫描路径”扫描输入框中的目录（默认同样是上位机根目录）。
+- 扫描会递归查找子目录中的上述 exe，跳过符号链接和系统大目录；带 10 秒超时保护，超时会提示并停止，不会卡死。
+- **缺失工具链只警告、不阻止操作**：连接 SWD 只真正依赖 OpenOCD（已内置）；编译/烧录相关工具缺失时会给出黄色警告并继续尝试。
+- 仅当需要把内置工具写入 Windows PATH 时才会用到“一键配置环境变量”；观测/烧录并不需要配置，内置 OpenOCD 会直接使用。
+
+## 三、固件更新后如何刷新 ELF 缓存
+
+- 每次通过上位机**成功烧录**（`烧录 build/Debug 当前 ELF` 或 `切换宏 + 编译并烧录`）后，会自动把本次烧录的 ELF 复制到：
+  - 云台板：`data\firmware\gimbal\basic_framework.elf.elf`
+  - 底盘板：`data\firmware\chassis\basic_framework.elf.elf`
+  - 并更新 `data\firmware\manifest.json`（记录板型、SHA256、固件编译时间、保存时间等）；
+  - 同时 `data\elf_cache\<sha前16位>.json` 会保存该 ELF 的预解析结果。
+- 当前仓库内置的两份 ELF：最近一次烧录的 **GIMBAL**（2026-12-15 19:44:34 构建）和为补齐缓存由当前源码构建的 **CHASSIS**（2026-12-15 22:42:15 构建）。
+- 如果固件代码改了，请在开发机用上位机重新烧录一次对应板型，然后把更新后的 `data\firmware` 与 `data\elf_cache` 提交到 `Host_Win` 分支；其他同学下拉更新或重新下载压缩包即可观测新固件。
+- `data\firmware` 与 `data\elf_cache` 纳入 Git 跟踪；`data\config.json`、`data\_ready.json`、`data\edge_profile` 等仍为本机忽略文件。
+
+## 四、给电控 / 固件开发：编译与烧录
+
+1. 编译工具链：安装 VS Code 并安装 **STM32CubeIDE for Visual Studio Code** 扩展（提供 `cube-cmake` / `cube.exe`），或在本机配置 `cmake.exe` 回退；同时在 `data\config.json` 的 `workspaceDir` 指向固件仓库路径（默认示例为 `D:\Common_Project\suspension_infantry`）。
+2. 上位机按钮：
+   - **连接 SWD / 断开 / 急停（空格）**；
+   - **切换宏 + 编译并烧录当前板**：先修改 `application\robot_param.h` 中的 `SENTRY_GIMBAL_BOARD` / `SENTRY_CHASSIS_BOARD` 宏，再自动调用 VS Code STM32Cube 的 `cube-cmake --build build/Debug --` 编译 `build\Debug\basic_framework.elf.elf`，随后烧录并验签；
+   - **切换宏并仅编译 Debug ELF**：只编译不烧录；
+   - **烧录 build/Debug 当前 ELF**：只读取现有 ELF 烧录，不编译、不改源码。
+3. 编译产生的新 ELF 需要 `arm-none-eabi-gdb.exe` / `arm-none-eabi-nm.exe` 来解析符号和结构体偏移；若未检测到会在工具链检查中给出警告，可指定包含 ARM 工具链的目录。
+4. 使用前建议先确认固件仓库所在的 VS Code 能正常编译一次（已生成 `build\Debug` 或 CMake preset `Debug` 可用）。
+
+## 五、GitHub 自助更新与目录结构
+
+- 仓库：<https://github.com/CwaysY/Jellyfish_Tuner>，分支 `Host_Win`。
+- 首次部署可用：
   ```powershell
   git clone -b Host_Win --single-branch https://github.com/CwaysY/Jellyfish_Tuner.git D:\Jellyfish_Tuner
   ```
-- 双击`/Jellyfish_Tuner/Start_JellyfishTuner.bat` 即可自动初始化 `data/config.json` 并用本机 `.NET 4.x csc.exe` 编译 `JellyfishTuner.exe` 与 `bin/serial_bridge.exe` 后启动。
-- 已内置便携版 Node.js 运行时（`bin\node\node.exe`），新电脑无需单独安装 Node.js。
-- 已安装环境下，可在上位机【GitHub / 源码管理】页点击 **【⬇ 下拉 Host_Win 并自动重启上位机】**，后台将自动从 GitHub 主仓库 `git pull` 并在必要时重编 `.exe` 后重启上位机。
-- 欢迎提交PR。
+- 已安装环境下，可在上位机【GitHub / 源码管理】页登录 GitHub 后点击 **⬇ 下拉 Host_Win 并自动重启上位机**：后台会自动 `git pull`，清理旧启动器/旧 Edge 窗口，必要时重编 `JellyfishTuner.exe` 与 `bin\serial_bridge.exe`，然后重新启动；过程记录在 `logs\update.log`。更新前若上位机目录有未提交修改，可勾选“更新前自动 Stash”。
+- 主要文件：
+  - `JellyfishTuner.exe`：窗口启动器（本地由 `bin\launcher.cs` 编译）；
+  - `bin\node\node.exe`：内置便携版 Node.js 运行时；
+  - `bin\tools\openocd\`：内置 OpenOCD（观测/烧录用）；
+  - `backend\`：Node 后端（ELF 解析缓存、OpenOCD Tcl 通信、调参写回、GitHub 管理）；
+  - `frontend\`：界面；
+  - `data\firmware\`、`data\elf_cache\`：内置两板 ELF 与预解析缓存；
+  - `scripts\build_exe.ps1`、`scripts\update_and_restart.ps1`：编译 exe 与更新重启脚本。
+
+## 六、常见问题
+
+- **启动提示找不到 `node.exe`**：旧版问题，v0.3.3 起已内置 Node.js，重新下载最新压缩包即可。
+- **选文件夹的弹窗找不到**：旧版弹窗可能被挂到 Edge 窗口后面；v0.3.5 已改为独立的“浏览文件夹”资源管理器弹窗并置顶，默认上位机目录。
+- **选择目录扫描不到工具**：确认目录中存在上表中的 exe 文件；`backend` 目录只有 JS 后端源码，本来就没有工具链文件。内置 OpenOCD 会直接显示为“内置组件”，不需要扫描。
+- **没有工具链还能连接 SWD 吗**：只观测时可以。OpenOCD 和两板 ELF 缓存已经内置，缺少编译工具链不影响连接；要编译固件才需要 VS Code STM32Cube 扩展和 ARM 解析工具。
+- **调参写回源码**：页面中的参数修改会写入固件源码并自动备份（`backups\`），需要重新编译并烧录后才在板子上生效。
 
 ## License
-本项目采用 [MIT License](https://github.com/CwaysY/Jellyfish_Tuner/blob/Host_Win/LICENSE) 开源。
+本项目采用 [MIT License](https://github.com/CwaysY/Jellyfish_Tuner/blob/Host_Win/LICENSE) 开源（固件仓库中的第三方库按其各自许可证执行）。

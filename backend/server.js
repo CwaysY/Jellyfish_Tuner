@@ -62,8 +62,8 @@ function inspectToolchainWithContext(config, opts = {}) {
     cubeExe: vsTools.cubeExe,
   } : { found: false };
   insp.readyForElf = found("armGdb") && found("armNm");
-  insp.readyForObserve = insp.readyForElf && found("openocd");
-  insp.missingObserveIds = ["openocd", "armGdb", "armNm"].filter((id) => !found(id));
+  insp.missingObserveIds = ["openocd"].filter((id) => !found(id));
+  insp.readyForObserve = insp.missingObserveIds.length === 0;
   insp.readyForFlash = insp.readyForObserve;
   insp.missingFlashIds = [...insp.missingObserveIds];
   const buildChainOk = Boolean(vsTools) || found("cmake");

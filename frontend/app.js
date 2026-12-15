@@ -3623,7 +3623,7 @@ function getMissingToolsForMode(inspected, mode = "all") {
     return [{ id: "vscodeBuild", exeName: "VS Code STM32Cube (cube-cmake/cube)", labelZh: "VS Code STM32Cube 编译链", labelEn: "VS Code STM32Cube Build" }];
   };
   const elfMissing = missing(["armGdb", "armNm"]);
-  const observeMissing = missing(["openocd", "armGdb", "armNm"]);
+  const observeMissing = missing(["openocd"]);
   const buildMissing = [...elfMissing, ...buildChainMissing()];
   const dedupe = (arr) => [...new Map(arr.map((t) => [t.id, t])).values()];
   if (mode === "observe" || mode === "flash") return observeMissing;
@@ -3636,7 +3636,7 @@ function getMissingToolsForMode(inspected, mode = "all") {
 function collectFoundPathsMap(inspected) {
   const out = {};
   for (const tool of inspected?.tools || []) {
-    if (tool.found && tool.effectivePath) out[tool.id] = tool.effectivePath;
+    if (tool.found && tool.effectivePath && tool.source !== "bundled") out[tool.id] = tool.effectivePath;
   }
   return out;
 }
@@ -3740,7 +3740,9 @@ function renderToolchainModal() {
     tbody.innerHTML = displayTools.map((item) => {
       const label = tl(item.labelZh, item.labelEn);
       const roleLbl = tl(item.roleLabelZh, item.roleLabelEn);
-      const srcTag = item.source === "vscode"
+      const srcTag = item.source === "bundled"
+        ? tl("内置组件", "Bundled")
+        : item.source === "vscode"
         ? tl("VS Code 扩展", "VS Code Extension")
         : item.source === "scanned"
         ? tl("本次扫描", "Scanned")
@@ -3755,7 +3757,9 @@ function renderToolchainModal() {
         ? `<span class="pill pill-ok">✓ ${escHtml(srcTag)}</span>`
         : `<span class="pill pill-err">✕ ${tl("未找到", "Not Found")}</span>`;
       let envHtml = `<span class="pill pill-dim">--</span>`;
-      if (item.id === "vscodeBuild") {
+      if (item.source === "bundled") {
+        envHtml = `<span class="pill pill-ok">${tl("上位机内置", "Bundled in App")}</span>`;
+      } else if (item.id === "vscodeBuild") {
         envHtml = item.found
           ? `<span class="pill pill-ok">${tl("VS Code 扩展", "VS Code Extension")}</span>`
           : `<span class="pill pill-dim">--</span>`;

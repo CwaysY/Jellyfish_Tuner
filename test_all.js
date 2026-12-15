@@ -291,10 +291,12 @@ async function main() {
   assert(tcCtx && tcCtx.vscodeBuild && typeof tcCtx.vscodeBuild.found === "boolean", "toolchain.inspect must report VS Code STM32Cube build chain availability");
   assert(Array.isArray(tcCtx.missingObserveIds) && Array.isArray(tcCtx.missingBuildIds), "toolchain.inspect must report operation-specific missing tool ids");
   assert(typeof tcCtx.readyForObserve === "boolean" && typeof tcCtx.readyForBuild === "boolean", "toolchain.inspect must expose per-operation readiness");
-  assert(Array.isArray(tcCtx.missingFlashIds) && tcCtx.missingFlashIds.every((id) => ["openocd", "armGdb", "armNm"].includes(id)), "flash only needs openocd + armGdb + armNm");
+  assert(Array.isArray(tcCtx.missingFlashIds) && tcCtx.missingFlashIds.every((id) => id === "openocd"), "flash/observe should only require OpenOCD (bundled)");
+  const bundledOc = tcCtx.tools.find((t) => t.id === "openocd");
+  assert(bundledOc && bundledOc.found && bundledOc.source === "bundled", "bundled OpenOCD must be detected automatically");
   assert(typeof tcCtx.buildChain === "string", "toolchain.inspect must report selected build chain");
   assert(tcCtx.appRoot && path.isAbsolute(tcCtx.appRoot), "toolchain.inspect must expose appRoot for default scan directory");
-  console.log("  OK per-operation toolchain readiness (observe/flash=openocd+armGdb+armNm; build=VS Code cube-cmake fallback cmake+ELF tools)");
+  console.log("  OK per-operation toolchain readiness (observe/flash=openocd bundled; build=VS Code cube-cmake fallback cmake+ELF tools)");
   await ctx.dispose();
   console.log("  OK HTTP UI + RPC server smoke check");
 
@@ -385,21 +387,30 @@ async function main() {
     console.log("  WARN VS Code STM32Cube build extension not found (build.run will fall back to cmake)");
   }
 
-  console.log("=== 5. Read-Only Firmware ELF Inspection (flash-only mode, no firmware writes) ===");
+  console.log("=== 5. Bundled Firmware ELF + Pre-parsed Cache Inspection (read-only) ===");
   assert.strictEqual(
     path.resolve(cfg.elfPath),
     path.resolve(path.join(cfg.workspaceDir, "build", "Debug", "basic_framework.elf.elf")),
     "config.elfPath must point to build/Debug/basic_framework.elf.elf"
   );
-  if (fs.existsSync(cfg.elfPath)) {
-    const curElf = elf.inspectElf(cfg.elfPath, cfg);
+  const bundledManifest = cal.readFirmwareManifest();
+  for (const boardKey of ["gimbal", "chassis"]) {
+    const meta = bundledManifest[boardKey];
+    assert(meta && meta.sha256, `data/firmware/manifest.json missing ${boardKey}`);
+    const elfFile = path.join(cal.HOST_FIRMWARE_DIR, meta.file);
+    assert(fs.existsSync(elfFile), `Bundled ${boardKey} ELF missing: ${elfFile}`);
+    const cacheFile = path.join(ROOT, "data", "elf_cache", `${meta.sha256.slice(0, 16)}.json`);
+    assert(fs.existsSync(cacheFile), `Missing pre-parsed cache for ${boardKey}: ${cacheFile}`);
+    // Deliberately pass nonexistent arm tools: observation must work from the bundled cache.
+    const curElf = elf.inspectElf(elfFile, { armNmExe: "Z:/nope/arm-none-eabi-nm.exe", armGdbExe: "Z:/nope/arm-none-eabi-gdb.exe" });
     const board = curElf.fwIdentity.boardName;
+    assert.strictEqual(board.toUpperCase(), boardKey.toUpperCase(), `Bundled ELF identity mismatch for ${boardKey}: ${board}`);
     if (board === "GIMBAL") {
       const missingGm = ["g_gimbal_tuner_estop", "yaw_motor", "pitch_motor", "friction_l", "friction_r", "loader", "hcan1", "hcan2"].filter((k) => !curElf.symbols[k]);
       const missingOff = ["DM_T_MOS", "DM_STOP_FLAG", "DM_COMM_DAEMON", "DJI_ECD", "DJI_SPEED", "DJI_CURRENT", "DJI_DAEMON", "DAEMON_TEMP", "CAN_HANDLE", "CAN_TX_ID", "CAN_RX_ID"].filter((k) => curElf.offsets[k] === undefined);
       assert.strictEqual(missingGm.length, 0, `Missing Gimbal DWARF symbols: ${missingGm}`);
       assert.strictEqual(missingOff.length, 0, `Missing struct offsets: ${missingOff}`);
-      console.log(`  GIMBAL ELF (read-only): syms=${Object.keys(curElf.symbols).length}, offsets=${Object.keys(curElf.offsets).length}`);
+      console.log(`  GIMBAL bundled ELF+cache (no arm tools needed): syms=${Object.keys(curElf.symbols).length}, offsets=${Object.keys(curElf.offsets).length}`);
     } else if (board === "CHASSIS") {
       const missingCh = [
         "g_chassis_tuner_estop", "g_chassis_calib_cmd", "s_Kv", "s_state", "s_z_t", "LEG_CALIB[0].zero_deg",
@@ -407,12 +418,8 @@ async function main() {
         "hip[0]", "hip[3]", "driven[0]", "driven[3]", "hcan1", "hcan2",
       ].filter((k) => !curElf.symbols[k]);
       assert.strictEqual(missingCh.length, 0, `Missing Chassis DWARF symbols: ${missingCh}`);
-      console.log(`  CHASSIS ELF (read-only): syms=${Object.keys(curElf.symbols).length}, INS_PITCH_off=${curElf.offsets.INS_PITCH}`);
-    } else {
-      console.log(`  ELF board=${board} (no GIMBAL/CHASSIS symbol check)`);
+      console.log(`  CHASSIS bundled ELF+cache (no arm tools needed): syms=${Object.keys(curElf.symbols).length}, INS_PITCH_off=${curElf.offsets.INS_PITCH}`);
     }
-  } else {
-    console.log("  (build/Debug ELF missing; skipped read-only ELF inspection)");
   }
 
   // Clean synthetic backups created by this test run

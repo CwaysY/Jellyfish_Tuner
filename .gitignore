@@ -1,5 +1,10 @@
 # Runtime & per-machine local data (never overwrite during Host_Win git pull)
-data/
+# Keep bundled last-flashed ELFs + pre-parsed DWARF caches tracked for observers.
+data/*
+!data/firmware/
+!data/firmware/**
+!data/elf_cache/
+!data/elf_cache/**
 logs/
 backups/
 exports/

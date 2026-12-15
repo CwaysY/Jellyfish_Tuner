@@ -400,6 +400,22 @@ function getConfiguredExeForTool(config, spec) {
   return spec.configIsDir ? path.join(val, spec.exeName) : val;
 }
 
+function getBundledExeForTool(spec) {
+  const rels = [];
+  if (spec.id === "openocd") {
+    rels.push(path.join("bin", "tools", "openocd", "bin", "openocd.exe"));
+    rels.push(path.join("bin", "tools", "openocd", "openocd.exe"));
+  }
+  if (spec.id === "armGcc" || spec.id === "armGdb" || spec.id === "armNm" || spec.id === "armReadelf") {
+    rels.push(path.join("bin", "tools", "arm-none-eabi", "bin", spec.exeName));
+  }
+  for (const rel of rels) {
+    const cand = path.join(APP_ROOT_DIR, rel);
+    if (isExistingFile(cand)) return cand;
+  }
+  return "";
+}
+
 function inspectToolchain(config = {}, { includeRegistryPath = true, overridePaths = null } = {}) {
   const regPaths = includeRegistryPath ? readWindowsRegistryPathSync() : { userRaw: "", machineRaw: "", supported: false };
   const processDirs = parseEnvPathList(process.env.PATH || "");
@@ -427,7 +443,9 @@ function inspectToolchain(config = {}, { includeRegistryPath = true, overridePat
   for (const spec of TOOL_SPECS) {
     const ovPath = overridePaths && overridePaths[spec.id] ? String(overridePaths[spec.id]) : "";
     const configuredExe = getConfiguredExeForTool(config, spec);
+    const bundledExe = getBundledExeForTool(spec);
     const ovExists = isExistingFile(ovPath);
+    const bundledExists = isExistingFile(bundledExe);
     const cfgExists = isExistingFile(configuredExe);
     const pathExe = resolveFromPathList(spec.exeName, combinedPathDirs);
     const pathExists = isExistingFile(pathExe);
@@ -437,6 +455,9 @@ function inspectToolchain(config = {}, { includeRegistryPath = true, overridePat
     if (ovExists) {
       effectivePath = ovPath;
       source = "scanned";
+    } else if (bundledExists) {
+      effectivePath = bundledExe;
+      source = "bundled";
     } else if (cfgExists) {
       effectivePath = configuredExe;
       source = "config";
@@ -484,7 +505,7 @@ function inspectToolchain(config = {}, { includeRegistryPath = true, overridePat
   const seenUser = new Set();
   const seenMachine = new Set();
   for (const t of tools) {
-    if (!t.found || !t.binDir) continue;
+    if (!t.found || !t.binDir || t.source === "bundled") continue;
     const k = normalizeDirKey(t.binDir);
     if (!t.inUserPath && !seenUser.has(k)) {
       seenUser.add(k);
@@ -499,7 +520,7 @@ function inspectToolchain(config = {}, { includeRegistryPath = true, overridePat
   const allFoundDirs = [];
   const seenAll = new Set();
   for (const t of tools) {
-    if (!t.found || !t.binDir) continue;
+    if (!t.found || !t.binDir || t.source === "bundled") continue;
     const k = normalizeDirKey(t.binDir);
     if (!seenAll.has(k)) {
       seenAll.add(k);
@@ -525,7 +546,7 @@ function inspectToolchain(config = {}, { includeRegistryPath = true, overridePat
     readyForBuild: missingBuildTools.length === 0,
     readyForFlash: missingFlashTools.length === 0,
     readyForAll: missingAllTools.length === 0,
-    configNeedsSync: tools.some((t) => t.configKey && t.found && normalizeDirKey(t.effectivePath) !== normalizeDirKey(t.configuredPath)),
+    configNeedsSync: tools.some((t) => t.configKey && t.found && t.source !== "bundled" && normalizeDirKey(t.effectivePath) !== normalizeDirKey(t.configuredPath)),
     registrySupported: regPaths.supported,
   };
 }
