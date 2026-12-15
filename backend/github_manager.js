@@ -305,6 +305,9 @@ class GitHubGitManager {
     const dir = this._getRepoDir(repoTarget);
     const label = this._normalizeTarget(repoTarget) === "host" ? "上位机目录" : "固件工作区目录";
     if (!dir || !fs.existsSync(dir) || !fs.existsSync(path.join(dir, ".git"))) {
+      if (this._normalizeTarget(repoTarget) === "host") {
+        throw new Error(`当前上位机目录是 ZIP 解压版本（没有 .git 目录），无法使用 Git 检查/下拉更新。请重新下载最新 Host_Win ZIP 覆盖替换，或按 README 使用 git clone 部署后再使用在线更新。目录: ${dir}`);
+      }
       throw new Error(`${label}尚未初始化为 Git 仓库: ${dir}`);
     }
     return dir;

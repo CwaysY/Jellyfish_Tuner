@@ -11,6 +11,9 @@ const configMgr = require("./config_manager");
 const toolchainMgr = require("./toolchain_manager");
 
 const HOST_FIRMWARE_DIR = path.resolve(__dirname, "..", "data", "firmware");
+const APP_VERSION = (() => {
+  try { return fs.readFileSync(path.resolve(__dirname, "..", "VERSION"), "utf8").trim(); } catch { return ""; }
+})();
 
 function boardCacheKey(boardName) {
   const b = String(boardName || "").trim().toUpperCase();
@@ -811,6 +814,7 @@ class TunerEngine extends EventEmitter {
       });
     }
     return {
+      appVersion: APP_VERSION,
       connected: this.connected,
       config: this.config,
       elfSource: this.elfSource || null,

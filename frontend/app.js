@@ -896,6 +896,7 @@ function triggerBmwIgnitionFlash() {
 function renderStatus(st) {
   const wasConnected = Boolean(state.status?.connected);
   state.status = st;
+  renderHostVersionDisplay();
   if (!st) return;
   if (!wasConnected && st.connected) {
     state.commConnSeq += 1;
@@ -2789,6 +2790,7 @@ const gitState = {
   selectedCommit: null,
   updateCheckSeq: 0,
   lastUpdateResult: null,
+  lastHostUpdate: null,
 };
 
 function escHtml(s) {
@@ -2916,19 +2918,34 @@ function setRepoTarget(target) {
   }
 }
 
-function updateHostSidePill(u) {
+function renderHostVersionDisplay() {
   const side = $("sideHostUpdate");
-  if (!side || !u) return;
+  if (!side) return;
+  const version = state.status?.appVersion ? `v${state.status.appVersion}` : "";
+  if (!version) return;
+  const u = gitState.lastHostUpdate;
+  if (!u) {
+    side.textContent = version;
+    side.style.color = "";
+    return;
+  }
   if (!u.remoteExists) {
-    side.textContent = `${u.headHash} (${tl("未推", "Local")})`;
+    side.textContent = `${version} (${tl("本地", "Local")})`;
     side.style.color = "#fcd34d";
   } else if (u.behind > 0) {
-    side.textContent = tl(`有更新 ↓${u.behind}`, `Update ↓${u.behind}`);
+    side.textContent = `${version} · ${tl(`有更新 ↓${u.behind}`, `Update ↓${u.behind}`)}`;
     side.style.color = "#fcd34d";
   } else {
-    side.textContent = `${u.headHash} ${tl("最新", "Latest")}`;
+    side.textContent = `${version} · ${tl("最新", "Latest")}`;
     side.style.color = "#86efac";
   }
+}
+
+function updateHostSidePill(u) {
+  const side = $("sideHostUpdate");
+  if (!side) return;
+  gitState.lastHostUpdate = u || null;
+  renderHostVersionDisplay();
 }
 
 function applyUpdateBadgeUI(u, { toastOnUpdate = false } = {}) {

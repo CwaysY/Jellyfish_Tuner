@@ -22,7 +22,7 @@
    git clone -b Host_Win --single-branch https://github.com/CwaysY/Jellyfish_Tuner.git D:\Jellyfish_Tuner
    ```
 2. 双击根目录的 [`Start_JellyfishTuner.bat`](Start_JellyfishTuner.bat)。首次启动会自动使用 Windows 自带的 .NET Framework 4.x `csc.exe` 编译 `JellyfishTuner.exe` 与 `bin\serial_bridge.exe`，然后打开上位机窗口；之后每次启动也会自动重新编译这两个 exe，保证与源码一致。
-3. 不需要安装 Node.js、CMake、Ninja、ARM-GCC 或 OpenOCD；只要 Windows 10/11 自带 Microsoft Edge 和 .NET Framework 4.x 即可。
+3. **运行环境必须安装 Microsoft Edge**（Windows 10/11 一般自带；精简系统若没有，请先安装 Edge）。上位机界面由启动器调用 Edge 的 `--app=` 模式渲染成独立桌面窗口（没有浏览器标签栏/地址栏，并禁用了 Edge 同步/登录提示）。除 Edge 外，不需要安装 Node.js、CMake、Ninja、ARM-GCC 或 OpenOCD（它们已内置或自带）；首次启动本地编译 exe 需要 .NET Framework 4.x（Windows 通常自带，仓库另带 `bin\prebuilt` 预编译兜底）。
 4. 首次启动会自动生成 `data\config.json`（来自 `config.example.json`）。其中 `workspaceDir` / `elfPath` 等路径是开发机的固件工程路径；**只观测时可以忽略**，上位机会自动回退到 `data\firmware` 里内置的对应板型 ELF。
 
 ### 2. 只观测的操作步骤
@@ -86,6 +86,8 @@
   git clone -b Host_Win --single-branch https://github.com/CwaysY/Jellyfish_Tuner.git D:\Jellyfish_Tuner
   ```
 - 已安装环境下，可在上位机【GitHub / 源码管理】页登录 GitHub 后点击 **⬇ 下拉 Host_Win 并自动重启上位机**：后台会自动 `git pull`，清理旧启动器/旧 Edge 窗口，必要时重编 `JellyfishTuner.exe` 与 `bin\serial_bridge.exe`，然后重新启动；过程记录在 `logs\update.log`。更新前若上位机目录有未提交修改，可勾选“更新前自动 Stash”。
+- **在线检查/下拉更新仅适用于 `git clone` 部署的目录（目录内必须有 `.git`）**。通过 GitHub 页面 **Code → Download ZIP** 解压得到的目录不是 Git 仓库，点击检查/下拉更新会提示“当前上位机目录是 ZIP 解压版本（没有 .git 目录）”；ZIP 用户请直接重新下载最新 ZIP 覆盖替换（保留 `data\config.json`、`data\edge_profile` 等本机文件），或改用上面的 `git clone` 方式重新部署。
+- 上位机当前版本号显示在左下角 **“上位机版本”**（格式如 `v0.4.3`）；如果当前目录可用 Git 检查更新，版本号后会追加“最新”或“有更新 ↓N”。
 - 主要文件：
   - `JellyfishTuner.exe`：窗口启动器（本地由 `bin\launcher.cs` 编译）；
   - `bin\node\node.exe`：内置便携版 Node.js 运行时；
@@ -103,6 +105,7 @@
 - **为什么任务管理器里有 Edge / 怎么不是普通浏览器标签页**：界面是网页前端，启动器使用 Windows 自带的 Edge 以 `--app=` 模式渲染成独立桌面窗口（没有标签栏和地址栏，使用独立的 `data\edge_profile` 配置目录）。v0.4.1 起启动参数已加入 `--disable-sync` 等隔离选项，避免出现 Edge 同步/登录提示。
 - **选择目录扫描不到工具**：确认目录中存在上表中的 exe 文件；`backend` 目录只有 JS 后端源码，本来就没有工具链文件。内置 OpenOCD 会直接显示为“内置组件”，不需要扫描。
 - **没有工具链还能连接 SWD 吗**：只观测时可以。OpenOCD 和两板 ELF 缓存已经内置，缺少编译工具链不影响连接；要编译固件才需要 VS Code STM32Cube 扩展和 ARM 解析工具。
+- **检查更新提示“尚未初始化”是什么意思**：说明当前上位机目录不是 Git 仓库（通常是 ZIP 解压的）；在线更新按钮无法使用，请重新下载最新 ZIP 或改用 `git clone` 部署，具体见第五节。
 - **调参写回源码**：页面中的参数修改会写入固件源码并自动备份（`backups\`），需要重新编译并烧录后才在板子上生效。
 
 ## License
