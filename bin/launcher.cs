@@ -203,6 +203,13 @@ namespace JellyfishLauncher
                                 int quietTicks = 0;
                                 while (true)
                                 {
+                                    if (nodeProc != null && nodeProc.HasExited)
+                                    {
+                                        // Backend was shut down (e.g. Host_Win auto-update):
+                                        // close our Edge window so the new launcher can take over.
+                                        KillEdgeProfileProcesses(profileDir);
+                                        break;
+                                    }
                                     if (GetEdgeProfilePids(profileDir).Count == 0)
                                     {
                                         quietTicks++;
