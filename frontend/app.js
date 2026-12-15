@@ -3074,7 +3074,7 @@ function renderGitOverview(ov) {
       <span class="pill pill-dim">HEAD @ ${escHtml(ov.headHash || "--")}</span>
       ${ghErrNote}
     `;
-    $("btnGitOpenRepo").dataset.url = originRem?.webUrl || (originRem?.github ? `https://github.com/${originRem.github.fullName}` : "https://gitee.com/CwaysYCwaysY/suspension_infantry");
+    $("btnGitOpenRepo").dataset.url = originRem?.webUrl || (originRem?.github ? `https://github.com/${originRem.github.fullName}` : "https://github.com/CwaysY/Jellyfish_Tuner");
   }
 
   // Branches select + emptiness labels
@@ -3224,10 +3224,10 @@ $("btnGitOpenPatPage").onclick = () => rpc("github.openExternal", {
 }).catch(toastError);
 
 $("btnGitOpenRepo").onclick = () => rpc("github.openExternal", {
-  url: $("btnGitOpenRepo").dataset.url || "https://gitee.com/CwaysYCwaysY/suspension_infantry",
+  url: $("btnGitOpenRepo").dataset.url || "https://github.com/CwaysY/Jellyfish_Tuner",
 }).catch(toastError);
-$("btnOpenGiteeRepo")?.addEventListener("click", () => rpc("github.openExternal", {
-  url: "https://gitee.com/CwaysYCwaysY/suspension_infantry",
+$("btnOpenGithubRepo")?.addEventListener("click", () => rpc("github.openExternal", {
+  url: "https://github.com/CwaysY/Jellyfish_Tuner",
 }).catch(toastError));
 
 $("btnGitLoginPat").onclick = () => withBusy($("btnGitLoginPat"), "⏳ 验证中...", "验证 GitHub PAT 登录", async () => {

@@ -150,8 +150,8 @@ async function main() {
   // GitHub remote parsing, GitLens graph lane layout, and fail-closed auth gate
   assert.strictEqual(gm.parseGithubRepoFromUrl("https://github.com/CwaysY/Jellyfish.git")?.fullName, "CwaysY/Jellyfish");
   assert.strictEqual(gm.parseGithubRepoFromUrl("git@github.com:CwaysY/Jellyfish.git")?.fullName, "CwaysY/Jellyfish");
-  assert.strictEqual(gm.parseRepoWebInfo("https://gitee.com/CwaysYCwaysY/suspension_infantry.git")?.provider, "gitee");
-  assert.strictEqual(gm.parseRepoWebInfo("https://gitee.com/CwaysYCwaysY/suspension_infantry.git")?.webUrl, "https://gitee.com/CwaysYCwaysY/suspension_infantry");
+  assert.strictEqual(gm.parseRepoWebInfo("https://github.com/CwaysY/Jellyfish_Tuner.git")?.provider, "github");
+  assert.strictEqual(gm.parseRepoWebInfo("https://github.com/CwaysY/Jellyfish_Tuner.git")?.webUrl, "https://github.com/CwaysY/Jellyfish_Tuner");
   const layout = gm.computeCommitGraphLayout([
     { hash: "c5", parents: ["c4", "c3"], refs: [{ kind: "head", label: "HEAD -> chassis" }], subject: "merge nav" },
     { hash: "c3", parents: ["c2"], refs: [{ kind: "remote", label: "origin/nav" }], subject: "nav commit" },
@@ -164,10 +164,8 @@ async function main() {
   assert(layout.rows[0].bottomEdges.length >= 2, "Merge commit must draw >=2 parent edges");
   const mgr = new gm.GitHubGitManager(() => cfg.workspaceDir, () => ROOT);
   const prev = await mgr.getPreviewInfo();
-  assert(
-    prev.githubRepoFullName === "CwaysY/Jellyfish" || prev.repoWebUrl === "https://gitee.com/CwaysYCwaysY/suspension_infantry",
-    `Unexpected preview repo info: ${JSON.stringify(prev)}`
-  );
+  assert.strictEqual(prev.githubRepoFullName, "CwaysY/Jellyfish");
+  assert.strictEqual(prev.repoWebUrl, "https://github.com/CwaysY/Jellyfish");
   assert.strictEqual(prev.hostBranch, "Host_Win");
   assert.strictEqual(prev.hostGitReady, true);
   // Decoupling guardrails check (logged-in state mocked only inside local unit test)

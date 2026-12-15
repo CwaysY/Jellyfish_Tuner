@@ -535,7 +535,7 @@ function createServer({ engine, onShutdownRequest = null }) {
         return gitMgr.logout({ eraseSystemGcm: Boolean(params.eraseSystemGcm) });
       case "github.openExternal": {
         const u = String(params.url || "").trim();
-        if (!/^https:\/\/(github|gitee)\.com(\/|$)/i.test(u)) throw new Error("仅允许打开 GitHub / Gitee HTTPS 链接");
+        if (!/^https:\/\/github\.com(\/|$)/i.test(u)) throw new Error("仅允许打开 GitHub HTTPS 链接");
         spawn("rundll32.exe", ["url.dll,FileProtocolHandler", u], { detached: true, stdio: "ignore" }).unref();
         return { ok: true };
       }

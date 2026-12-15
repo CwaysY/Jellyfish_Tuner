@@ -1,6 +1,6 @@
 # Jellyfish Tuner (`D:\Jellyfish_Tuner`)
 
-> **仓库迁移公告**：本仓库已迁移至 Gitee 主仓库：<https://gitee.com/CwaysYCwaysY/suspension_infantry>（`Host_Win` 分支）。GitHub 上的仓库仅保留历史存档，**不再维护**，最新代码、下载和提交请以 Gitee 仓库为准。
+> **开源仓库**：水母上位机已独立开源至 GitHub：<https://github.com/CwaysY/Jellyfish_Tuner>（`Host_Win` 分支）。欢迎机械、硬件和电控同学下载使用。
 
 面向 `suspension_infantry`（哨兵 `SENTRY` / 1步兵 `FIRST` / 8步兵 `EIGHTH`）的桌面调参与标定上位机，双击根目录 [`JellyfishTuner.exe`](file:///D:/Jellyfish_Tuner/JellyfishTuner.exe) 启动。
 
@@ -14,12 +14,15 @@
 - [`backend/calibrator.js`](file:///D:/Jellyfish_Tuner/backend/calibrator.js): 全局急停（`Space`）、C 板代理 DM CAN `0xFE/0xFB`、Pitch 限位记录、Pitch 重力双向消迟滞拟合、四腿零点 & `TAU_ARM` 双向辨识、`leg_table_sw.ps1` 提取。
 - [`backend/config_manager.js`](file:///D:/Jellyfish_Tuner/backend/config_manager.js): 限定 `#if defined(ROBOT_CAR_<CAR>)` 区块的安全写码器与自动备份/回滚系统（`D:\Jellyfish_Tuner\backups`）。
 - [`bin/serial_bridge.exe`](file:///D:/Jellyfish_Tuner/bin/serial_bridge.exe) + [`backend/dm_imu_protocol.js`](file:///D:/Jellyfish_Tuner/backend/dm_imu_protocol.js): DM-IMU-L1 USB CDC 直连与一键 CAN 1Mbps/陀螺零偏校准。
-- [`backend/github_manager.js`](file:///D:/Jellyfish_Tuner/backend/github_manager.js) + [`scripts/update_and_restart.ps1`](file:///D:/Jellyfish_Tuner/scripts/update_and_restart.ps1): Git 登录鉴权、VS Code 源码管理、GitLens 提交图，以及与固件代码完全解耦的 `Host_Win` 分支自更新（远端已指向 Gitee 主仓库）。
+- [`backend/github_manager.js`](file:///D:/Jellyfish_Tuner/backend/github_manager.js) + [`scripts/update_and_restart.ps1`](file:///D:/Jellyfish_Tuner/scripts/update_and_restart.ps1): GitHub 登录鉴权、VS Code 源码管理、GitLens 提交图，以及与固件代码完全解耦的 `Host_Win` 分支自更新（仓库：`CwaysY/Jellyfish_Tuner`）。
 
 ## 新电脑部署 / 下拉更新 (`Host_Win` 解耦分支)
 - **仅克隆上位机分支**:
   ```powershell
-  git clone -b Host_Win --single-branch https://gitee.com/CwaysYCwaysY/suspension_infantry.git D:\Jellyfish_Tuner
+  git clone -b Host_Win --single-branch https://github.com/CwaysY/Jellyfish_Tuner.git D:\Jellyfish_Tuner
   ```
 - 双击 [`Start_JellyfishTuner.bat`](file:///D:/Jellyfish_Tuner/Start_JellyfishTuner.bat) 即可自动初始化 `data/config.json` 并用本机 `.NET 4.x csc.exe` 编译 `JellyfishTuner.exe` 与 `bin/serial_bridge.exe` 后启动。
-- 已安装环境下，可在上位机【GitHub / 源码管理】页点击 **【⬇ 下拉 Host_Win 并自动重启上位机】**，后台将自动从 Gitee 主仓库 `git pull` 并在必要时重编 `.exe` 后重启上位机。
+- 已安装环境下，可在上位机【GitHub / 源码管理】页点击 **【⬇ 下拉 Host_Win 并自动重启上位机】**，后台将自动从 GitHub 主仓库 `git pull` 并在必要时重编 `.exe` 后重启上位机。
+
+## License
+本项目采用 [MIT License](https://github.com/CwaysY/Jellyfish_Tuner/blob/Host_Win/LICENSE) 开源。

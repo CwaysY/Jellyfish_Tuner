@@ -152,8 +152,8 @@
 
       "git.title": "GitHub 仓库 · VS Code 源码管理 · GitLens 提交图",
       "git.desc": "需先完成 GitHub 身份验证方可查看私有仓库详情、提交记录与执行 Fetch / Pull / Commit / Push",
-      "git.migrated_notice": "本仓库已迁移至 Gitee（Host_Win 分支）：https://gitee.com/CwaysYCwaysY/suspension_infantry；GitHub 仓库仅保留历史存档，不再维护，请以 Gitee 为准。",
-      "git.gitee_open": "在 Gitee 打开 ↗",
+      "git.opensource_notice": "水母上位机已独立开源至 GitHub：https://github.com/CwaysY/Jellyfish_Tuner （Host_Win 分支）。",
+      "git.github_open": "在 GitHub 打开 ↗",
       "git.logout": "退出登录",
       "git.login_title": "登录 GitHub 以解锁 Jellyfish 仓库与 Git 管理",
       "git.login_detect": "检测工作区仓库中...",
@@ -391,8 +391,8 @@
 
       "git.title": "GitHub · VS Code Source Control · GitLens Graph",
       "git.desc": "Authenticate with GitHub to inspect private repository details, commit history, and execute Fetch / Pull / Commit / Push",
-      "git.migrated_notice": "This repository has moved to Gitee (Host_Win branch): https://gitee.com/CwaysYCwaysY/suspension_infantry . The GitHub repository is kept as a read-only archive and is no longer maintained; please use Gitee.",
-      "git.gitee_open": "Open on Gitee ↗",
+      "git.opensource_notice": "Jellyfish Tuner is now open-sourced on GitHub: https://github.com/CwaysY/Jellyfish_Tuner (Host_Win branch).",
+      "git.github_open": "Open on GitHub ↗",
       "git.logout": "Sign Out",
       "git.login_title": "Sign in to GitHub to Unlock Jellyfish Repo & Git Tools",
       "git.login_detect": "Detecting workspace repository...",
