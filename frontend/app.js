@@ -32,6 +32,12 @@ const state = {
   scopeHistory: [], // { ts, ch: { ...all evaluated channel ids... } }
   stagedMacros: {}, // macroName -> value ready for C code patch
   lastDisconnectReason: null,
+  commFailCount: 0,
+  pcCommFailCount: 0,
+  commAutoRunning: false,
+  commAutoProgress: "",
+  commConnSeq: 0,
+  commAutoTestedSeq: 0,
   canvasMonoFont: '"Cascadia Mono", "Consolas", "Noto Sans SC", "Microsoft YaHei", monospace',
   fontSizePx: 14,
   fontScale: 1,
@@ -258,6 +264,8 @@ function applyLanguageChange(lang) {
     $("btnScopeTogglePicker").textContent = state.scopePickerOpen ? t("tuner.scope_hide") : t("tuner.scope_show");
   }
   applyPitchMargin({ showFeedback: false });
+  renderToolchainButton();
+  if (!$("toolchainModal")?.classList.contains("hidden")) renderToolchainModal();
   refreshBackups();
   refreshComList();
   redrawAllCharts();
@@ -436,6 +444,7 @@ function syncManagedButtons() {
   if ($("btnOpenCom")) $("btnOpenCom").disabled = Boolean(state.status?.serialOpen);
   if ($("btnCloseCom")) $("btnCloseCom").disabled = !state.status?.serialOpen;
   if (typeof syncUpdateControlsLabel === "function") syncUpdateControlsLabel();
+  if (typeof renderDualCommStatus === "function" && state.status) renderDualCommStatus(state.status, state.telem);
 }
 
 async function withBusy(btn, busyLabel, actionTitle, fn) {
@@ -888,7 +897,12 @@ function renderStatus(st) {
   state.status = st;
   if (!st) return;
   if (!wasConnected && st.connected) {
+    state.commConnSeq += 1;
     triggerBmwIgnitionFlash();
+  } else if (wasConnected && !st.connected) {
+    state.commConnSeq += 1;
+    state.commAutoRunning = false;
+    state.commAutoProgress = "";
   }
 
   const probes = st.probes || [];
@@ -979,6 +993,7 @@ function renderStatus(st) {
   `;
 
   renderDmCanButtons();
+  renderDualCommStatus(st, state.telem);
   renderTunerGroups();
   renderScopePicker();
   renderPitchLimitCompare();
@@ -999,6 +1014,12 @@ function renderStatus(st) {
     if (defs.LEG_MASS && $("taMass").dataset.touched !== "1") $("taMass").value = defs.LEG_MASS;
   }
   syncManagedButtons();
+  const board = String(st.mcuIdentity?.boardName || st.elfInfo?.boardName || "").toUpperCase();
+  const hasAutoTarget = Boolean(st.elfInfo?.hasDualComm) || (Boolean(st.elfInfo?.hasPcComm) && (board === "GIMBAL" || board === "ONE"));
+  if (st.connected && st.identityMatch?.ok && hasAutoTarget && state.commAutoTestedSeq !== state.commConnSeq && !state.commAutoRunning) {
+    state.commAutoTestedSeq = state.commConnSeq;
+    runAutoConnectCommTests(state.commConnSeq);
+  }
 }
 
 function renderDmCanButtons() {
@@ -1026,6 +1047,356 @@ window.sendDmCmd = (board, cmd, btn) => withBusy(btn, tl("⏳ 下发中...", "�
   await rpc("dm.calibCmd", { board, cmd });
   appendLog(`Sent ${board} DM CAN cmd=${cmd}`);
   showToast(tl("DM CAN 指令完成", "DM CAN Command Done"), `${board} cmd=${cmd}`, "ok");
+});
+
+function renderDualCommStatus(st, telem) {
+  const card = $("dualCommCard");
+  const badge = $("badgeDualComm");
+  const detail = $("dualCommDetail");
+  const btnDual = $("btnTestDualComm");
+  const btnPc = $("btnTestPcComm");
+  const btnReset = $("btnResetCommFails");
+  if (!badge || !detail || !btnDual) return;
+
+  const connected = Boolean(st?.connected);
+  if (!connected) {
+    state.lastDualCommResult = null;
+    state.lastPcCommResult = null;
+  }
+  const board = st?.mcuIdentity?.boardName || st?.config?.activeBoard || state.board;
+  const peer = board === "CHASSIS" ? "GIMBAL" : board === "GIMBAL" ? "CHASSIS" : "LOOPBACK";
+  const isGimbalCapable = board === "GIMBAL" || board === "ONE";
+  const pfx = board === "CHASSIS" ? "g_chassis" : "g_gimbal";
+  const raw = telem?.raw || null;
+
+  const onlineVal = raw ? raw[`${pfx}_dual_online`] : undefined;
+  const rxCnt = raw ? raw[`${pfx}_comm_rx_cnt`] : undefined;
+  const ackVal = raw ? raw[`${pfx}_comm_test_ack`] : undefined;
+  const hasDualField = raw && Object.prototype.hasOwnProperty.call(raw, `${pfx}_dual_online`);
+
+  const pcOnlineVal = raw ? raw.g_pc_comm_online : undefined;
+  const pcRxCnt = raw ? raw.g_pc_comm_rx_cnt : undefined;
+  const pcTxCnt = raw ? raw.g_pc_comm_tx_cnt : undefined;
+  const pcAckVal = raw ? raw.g_pc_comm_test_ack : undefined;
+  const hasPcField = raw && Object.prototype.hasOwnProperty.call(raw, "g_pc_comm_online");
+
+  const dualLast = state.lastDualCommResult;
+  const pcLast = state.lastPcCommResult;
+  const totalFails = (state.commFailCount || 0) + (state.pcCommFailCount || 0);
+  if (card) card.classList.toggle("is-comm-fail", Boolean(connected && (dualLast?.error || pcLast?.error)));
+  if (btnReset) btnReset.disabled = totalFails === 0;
+
+  if (!connected) {
+    badge.className = totalFails > 0 ? "pill pill-warn" : "pill pill-off";
+    badge.textContent = totalFails > 0
+      ? tl(`未连 · 历史失败 ${totalFails} 次`, `Offline · Fails ${totalFails}`)
+      : tl("SWD 未连接", "Disconnected");
+  } else if (state.commAutoRunning) {
+    badge.className = "pill pill-warn";
+    badge.textContent = tl(`⏳ 自动测试 ${state.commAutoProgress || "1/2"}...`, `⏳ Auto Check ${state.commAutoProgress || "1/2"}...`);
+  } else if (dualLast?.error || pcLast?.error) {
+    badge.className = "pill pill-err";
+    const errParts = [];
+    if (dualLast?.error) {
+      errParts.push(tl(`CAN 失败 (累计 ${state.commFailCount || 1} 次)`, `CAN Fail (${state.commFailCount || 1})`));
+    } else if (dualLast?.ok) {
+      errParts.push("CAN ✓");
+    }
+    if (pcLast?.error) {
+      errParts.push(tl(`PC 失败 (累计 ${state.pcCommFailCount || 1} 次)`, `PC Fail (${state.pcCommFailCount || 1})`));
+    } else if (pcLast?.ok) {
+      errParts.push("PC ✓");
+    }
+    badge.textContent = errParts.join(" · ");
+  } else if (dualLast?.ok || pcLast?.ok) {
+    badge.className = totalFails > 0 ? "pill pill-warn" : "pill pill-ok";
+    const parts = [];
+    if (dualLast?.ok) {
+      parts.push(`CAN ✓${dualLast.autoRound ? `(${dualLast.autoRound})` : ""} ${dualLast.rttMs}ms`);
+    }
+    if (pcLast?.ok) {
+      parts.push(`PC ✓${pcLast.autoRound ? `(${pcLast.autoRound})` : ""} ${pcLast.rttMs}ms`);
+    }
+    if (totalFails > 0) parts.push(tl(`曾失败${totalFails}次`, `Fails:${totalFails}`));
+    badge.textContent = parts.join(" · ");
+  } else if (raw && !hasDualField) {
+    badge.className = "pill pill-warn";
+    badge.textContent = tl("需更新固件签名", "Needs New Firmware");
+  } else if (onlineVal === 1 && (!isGimbalCapable || !hasPcField || pcOnlineVal === 1)) {
+    badge.className = "pill pill-ok";
+    badge.textContent = isGimbalCapable && hasPcField
+      ? tl("CAN · 小电脑均在线", "CAN & Mini-PC Online")
+      : tl("对端 CAN 在线", "Peer CAN Online");
+  } else if (onlineVal === 0 || (isGimbalCapable && pcOnlineVal === 0)) {
+    badge.className = "pill pill-err";
+    badge.textContent = isGimbalCapable && onlineVal === 1 && pcOnlineVal === 0
+      ? tl("CAN 在线 · 小电脑离线", "CAN OK · Mini-PC Off")
+      : tl("对端未应答 (离线)", "Link Offline");
+  } else {
+    badge.className = "pill pill-dim";
+    badge.textContent = tl("等待读取...", "Waiting...");
+  }
+
+  const idOk = Boolean(st?.identityMatch?.ok);
+  btnDual.disabled = !connected || !idOk || state.commAutoRunning;
+  btnDual.title = connected && !idOk
+    ? tl("ELF 与 MCU 签名不一致，请先烧录一致固件", "Firmware/ELF signature mismatch; flash consistent firmware first")
+    : "";
+  if (btnPc) {
+    btnPc.disabled = !connected || !idOk || !isGimbalCapable || state.commAutoRunning;
+    btnPc.title = !isGimbalCapable
+      ? tl("当前接入的是底盘板；请接入云台 C 板 SWD 测试与小电脑通信", "Connected to CHASSIS; switch SWD to GIMBAL C-board to test Mini-PC USB link")
+      : connected && !idOk
+        ? tl("ELF 与 MCU 签名不一致，请先烧录一致固件", "Firmware/ELF signature mismatch")
+        : "";
+  }
+
+  const onlineStr = !connected
+    ? "--"
+    : !hasDualField && raw
+      ? tl("未含检测字段 (请重编双板)", "Missing field (rebuild both)")
+      : onlineVal === 1
+        ? tl(`在线 ✓ (${board} ↔ ${peer} · rx=${rxCnt ?? "--"}${ackVal !== undefined ? `, ack=${ackVal}` : ""})`, `Online ✓ (${board} ↔ ${peer} · rx=${rxCnt ?? "--"})`)
+        : onlineVal === 0
+          ? tl(`离线 ✕ (未收到来自 ${peer} 的 CAN2 帧)`, `Offline ✕ (no CAN2 frames from ${peer})`)
+          : "--";
+
+  const pcStr = !connected
+    ? "--"
+    : !isGimbalCapable
+      ? tl("仅云台 C 板接入时可测 (当前为底盘板)", "Connect SWD to GIMBAL C-board to check Mini-PC link")
+      : !hasPcField && raw
+        ? tl("当前云台固件未含小电脑检测字段", "Gimbal ELF missing g_pc_comm_*")
+        : pcOnlineVal === 1
+          ? tl(`在线 ✓ (rx=${pcRxCnt ?? "--"} / tx=${pcTxCnt ?? "--"} / seq=${pcAckVal ?? "--"})`, `Online ✓ (rx=${pcRxCnt ?? "--"} / tx=${pcTxCnt ?? "--"} / seq=${pcAckVal ?? "--"})`)
+          : pcOnlineVal === 0
+            ? tl(`离线 ✕ (200ms 无合法 52B 帧 · tx=${pcTxCnt ?? "--"})`, `Offline ✕ (no valid 52B frame · tx=${pcTxCnt ?? "--"})`)
+            : "--";
+
+  const summaryParts = [];
+  if (state.commAutoRunning) summaryParts.push(tl(`正在自动执行连接自检 (${state.commAutoProgress})...`, `Auto checking (${state.commAutoProgress})...`));
+  if (dualLast?.ok) summaryParts.push(`CAN${dualLast.autoRound ? `[${dualLast.autoRound}]` : ""}: ${dualLast.token}→${dualLast.ack} (${dualLast.rttMs}ms)`);
+  else if (dualLast?.error) summaryParts.push(`CAN${dualLast.autoRound ? `[${dualLast.autoRound}]` : ""} ✕ ${dualLast.error}`);
+  if (pcLast?.ok) summaryParts.push(`Mini-PC${pcLast.autoRound ? `[${pcLast.autoRound}]` : ""}: OK (seq=${pcLast.ack}, ${pcLast.rttMs}ms)`);
+  else if (pcLast?.error) summaryParts.push(`Mini-PC${pcLast.autoRound ? `[${pcLast.autoRound}]` : ""} ✕ ${pcLast.error}`);
+  const summaryText = summaryParts.length
+    ? summaryParts.join(" | ")
+    : tl("SWD 连接后将自动连测 2 次，之后可随时手动点击测试", "Runs 2 auto checks on SWD connect; manual afterwards");
+  const summaryColor = (dualLast?.error || pcLast?.error)
+    ? "#fda4af"
+    : (dualLast?.ok || pcLast?.ok)
+      ? "#86efac"
+      : "var(--text)";
+
+  const failCountText = tl(
+    `双板 CAN 失败 ${state.commFailCount} 次${state.pcCommFailCount > 0 ? ` · 小电脑失败 ${state.pcCommFailCount} 次` : ""}`,
+    `CAN Fails: ${state.commFailCount}${state.pcCommFailCount > 0 ? ` · Mini-PC Fails: ${state.pcCommFailCount}` : ""}`
+  );
+
+  detail.innerHTML = `
+    <span>${tl("CAN2 双板链路", "CAN2 Dual Link")}</span><strong>${escHtml(onlineStr)}</strong>
+    <span>${tl("小电脑 USB 链路", "Mini-PC USB Link")}</span><strong>${escHtml(pcStr)}</strong>
+    <span>${tl("失败次数统计", "Failure Count")}</span><strong style="color:${totalFails > 0 ? "#fda4af" : "#86efac"}">${escHtml(failCountText)}</strong>
+    <span>${tl("最近检测结果", "Last Test Result")}</span><strong style="color:${summaryColor}">${escHtml(summaryText)}</strong>
+  `;
+}
+
+async function runAutoConnectCommTests(seq) {
+  const st = state.status;
+  const hasDual = Boolean(st?.elfInfo?.hasDualComm);
+  const board = String(st?.mcuIdentity?.boardName || st?.elfInfo?.boardName || "").toUpperCase();
+  const hasPc = Boolean(st?.elfInfo?.hasPcComm) && (board === "GIMBAL" || board === "ONE");
+  if (!hasDual && !hasPc) return;
+
+  state.commAutoRunning = true;
+  state.commAutoProgress = hasDual ? (hasPc ? "CAN 1/2" : "1/2") : "PC 1/2";
+  renderDualCommStatus(state.status, state.telem);
+  let dualPass = 0;
+  let dualFail = 0;
+  let pcPass = 0;
+  let pcFail = 0;
+  try {
+    await new Promise((r) => setTimeout(r, 260));
+    if (hasDual) {
+      for (let round = 1; round <= 2; round++) {
+        if (!state.status?.connected || state.commConnSeq !== seq) return;
+        state.commAutoProgress = hasPc ? `CAN ${round}/2` : `${round}/2`;
+        renderDualCommStatus(state.status, state.telem);
+        try {
+          const res = await rpc("comm.dualTest", { timeoutMs: 1200 });
+          dualPass++;
+          state.lastDualCommResult = { ...res, autoRound: `${round}/2`, at: Date.now() };
+          const peer = res.board === "CHASSIS" ? "GIMBAL" : res.board === "GIMBAL" ? "CHASSIS" : "LOOPBACK";
+          appendLog(`SWD 自动通信自检 (${round}/2) 通过: ${res.board} ↔ ${peer} (req=${res.token}, ack=${res.ack}, ${res.rttMs}ms)`);
+        } catch (err) {
+          dualFail++;
+          state.commFailCount += 1;
+          state.lastDualCommResult = { ok: false, error: err.message, autoRound: `${round}/2`, failCount: state.commFailCount };
+          renderDualCommStatus(state.status, state.telem);
+          appendLog(`双板通信测试失败 (${round}/2 · 累计失败 ${state.commFailCount} 次): ${err.message}`, "error");
+          showBanner(
+            `${tl(`双板通信测试失败 (${round}/2 · 累计失败 ${state.commFailCount} 次)：`, `Dual Comm Test Failed (${round}/2 · Fails: ${state.commFailCount}): `)}${err.message}`,
+            "error"
+          );
+          showToast(
+            tl(`双板通信测试失败 (${round}/2 · 失败 ${state.commFailCount} 次)`, `Dual Comm Failed (${round}/2 · Fails: ${state.commFailCount})`),
+            err.message,
+            "err",
+            6500
+          );
+        }
+        if (round === 1 && state.status?.connected && state.commConnSeq === seq) {
+          await new Promise((r) => setTimeout(r, 150));
+        }
+      }
+    }
+
+    if (hasPc && state.status?.connected && state.commConnSeq === seq) {
+      if (hasDual) {
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      for (let round = 1; round <= 2; round++) {
+        if (!state.status?.connected || state.commConnSeq !== seq) return;
+        state.commAutoProgress = `PC ${round}/2`;
+        renderDualCommStatus(state.status, state.telem);
+        try {
+          const res = await rpc("comm.pcTest", { timeoutMs: 800 });
+          pcPass++;
+          state.lastPcCommResult = { ...res, autoRound: `${round}/2`, at: Date.now() };
+          appendLog(`SWD 小电脑自动通信自检 (${round}/2) 通过: ${res.board} ↔ Mini-PC (seq=${res.ack}, rx+${res.rxDelta}, ${res.rttMs}ms)`);
+        } catch (err) {
+          pcFail++;
+          state.pcCommFailCount = (state.pcCommFailCount || 0) + 1;
+          const totalFails = (state.commFailCount || 0) + state.pcCommFailCount;
+          state.lastPcCommResult = { ok: false, error: err.message, autoRound: `${round}/2`, failCount: state.pcCommFailCount };
+          renderDualCommStatus(state.status, state.telem);
+          appendLog(`小电脑通信测试失败 (${round}/2 · 小电脑失败 ${state.pcCommFailCount} 次 / 总失败 ${totalFails} 次): ${err.message}`, "error");
+          showBanner(
+            `${tl(`小电脑通信测试失败 (${round}/2 · 累计失败 ${state.pcCommFailCount} 次)：`, `Mini-PC Comm Failed (${round}/2 · Fails: ${state.pcCommFailCount}): `)}${err.message}`,
+            "error"
+          );
+          showToast(
+            tl(`小电脑通信测试失败 (${round}/2 · 失败 ${state.pcCommFailCount} 次)`, `Mini-PC Comm Failed (${round}/2 · Fails: ${state.pcCommFailCount})`),
+            err.message,
+            "err",
+            6500
+          );
+        }
+        if (round === 1 && state.status?.connected && state.commConnSeq === seq) {
+          await new Promise((r) => setTimeout(r, 120));
+        }
+      }
+    }
+
+    if (state.status?.connected && state.commConnSeq === seq) {
+      const dualOk = !hasDual || (dualFail === 0 && dualPass === 2);
+      const pcOk = !hasPc || (pcFail === 0 && pcPass === 2);
+      if (dualOk && pcOk) {
+        if (hasDual && hasPc) {
+          showToast(
+            tl("SWD 自动通信自检通过 (CAN 2/2 · PC 2/2)", "SWD Auto Comm Passed (CAN 2/2 · PC 2/2)"),
+            tl("双板 CAN 与小电脑均连续 2 次测试成功，后续由手动触发", "Both CAN2 & Mini-PC passed 2 checks; further tests are manual"),
+            "ok",
+            4500
+          );
+        } else if (hasDual) {
+          showToast(
+            tl("SWD 自动通信自检通过 (2/2)", "SWD Auto Comm Check Passed (2/2)"),
+            tl("双板 CAN 连续 2 次闭环测试成功，后续由手动触发", "2 consecutive CAN2 checks passed; further tests are manual"),
+            "ok",
+            4200
+          );
+        } else {
+          showToast(
+            tl("SWD 小电脑自动自检通过 (2/2)", "SWD Mini-PC Auto Check Passed (2/2)"),
+            tl("小电脑 USB CDC 连续 2 次通信成功，后续由手动触发", "2 consecutive Mini-PC checks passed; further tests are manual"),
+            "ok",
+            4200
+          );
+        }
+      } else if (hasDual && dualFail === 0 && pcFail > 0) {
+        appendLog("SWD 自动自检完成: 双板 CAN 2/2 通过，小电脑 USB CDC 通信失败 (后续可点击按钮手动重测)", "error");
+      }
+    }
+  } finally {
+    state.commAutoRunning = false;
+    state.commAutoProgress = "";
+    renderDualCommStatus(state.status, state.telem);
+  }
+}
+
+$("btnTestDualComm")?.addEventListener("click", () => {
+  if (state.commAutoRunning) return;
+  return withBusy($("btnTestDualComm"), tl("⏳ CAN 测试...", "⏳ Testing..."), tl("双板 CAN2 通信闭环检测", "Dual-Board CAN2 Link Check"), async () => {
+    try {
+      const res = await rpc("comm.dualTest", { timeoutMs: 1200 });
+      state.lastDualCommResult = res;
+      renderDualCommStatus(state.status, state.telem);
+      const peer = res.board === "CHASSIS" ? "GIMBAL" : res.board === "GIMBAL" ? "CHASSIS" : "LOOPBACK";
+      const msg = tl(
+        `${res.board} → ${peer} → ${res.board} 收到应答 (req=${res.token}, ack=${res.ack}, 耗时 ${res.rttMs}ms)`,
+        `${res.board} ↔ ${peer} echoed (req=${res.token}, ack=${res.ack}, ${res.rttMs}ms)`
+      );
+      appendLog(`双板 CAN 通信成功: ${msg}`);
+      showToast(tl("双板 CAN 通信成功！", "Dual-Board CAN Comm OK!"), msg, "ok", 5000);
+    } catch (err) {
+      state.commFailCount += 1;
+      state.lastDualCommResult = { ok: false, error: err.message, failCount: state.commFailCount };
+      renderDualCommStatus(state.status, state.telem);
+      appendLog(`手动双板通信测试失败 (累计失败 ${state.commFailCount} 次): ${err.message}`, "error");
+      showBanner(
+        `${tl(`双板通信测试失败 (累计失败 ${state.commFailCount} 次)：`, `Dual Comm Test Failed (Fails: ${state.commFailCount}): `)}${err.message}`,
+        "error"
+      );
+      showToast(
+        tl(`双板通信测试失败 (失败 ${state.commFailCount} 次)`, `Dual Comm Test Failed (Fails: ${state.commFailCount})`),
+        err.message,
+        "err",
+        6500
+      );
+    }
+  });
+});
+
+$("btnTestPcComm")?.addEventListener("click", () => {
+  if (state.commAutoRunning) return;
+  return withBusy($("btnTestPcComm"), tl("⏳ 检测小电脑...", "⏳ Testing PC..."), tl("云台 ↔ 小电脑 USB 通信检测", "Gimbal ↔ Mini-PC USB Link Check"), async () => {
+    try {
+      const res = await rpc("comm.pcTest", { timeoutMs: 1500 });
+      state.lastPcCommResult = res;
+      renderDualCommStatus(state.status, state.telem);
+      const msg = tl(
+        `收到小电脑 52B 新报文且链路在线 (token=${res.token}, cmd_seq=${res.ack}, rx=${res.rxCnt ?? "--"}, 耗时 ${res.rttMs}ms)`,
+        `Mini-PC 52B frame received (token=${res.token}, cmd_seq=${res.ack}, rx=${res.rxCnt ?? "--"}, ${res.rttMs}ms)`
+      );
+      appendLog(`云台 ↔ 小电脑通信成功: ${msg}`);
+      showToast(tl("云台 ↔ 小电脑通信成功！", "Gimbal ↔ Mini-PC Comm OK!"), msg, "ok", 5000);
+    } catch (err) {
+      state.pcCommFailCount += 1;
+      state.lastPcCommResult = { ok: false, error: err.message, failCount: state.pcCommFailCount };
+      renderDualCommStatus(state.status, state.telem);
+      appendLog(`小电脑通信测试失败 (累计失败 ${state.pcCommFailCount} 次): ${err.message}`, "error");
+      showBanner(
+        `${tl(`小电脑通信测试失败 (累计失败 ${state.pcCommFailCount} 次)：`, `Mini-PC Comm Test Failed (Fails: ${state.pcCommFailCount}): `)}${err.message}`,
+        "error"
+      );
+      showToast(
+        tl(`小电脑通信测试失败 (失败 ${state.pcCommFailCount} 次)`, `Mini-PC Comm Test Failed (Fails: ${state.pcCommFailCount})`),
+        err.message,
+        "err",
+        6500
+      );
+    }
+  });
+});
+
+$("btnResetCommFails")?.addEventListener("click", () => {
+  state.commFailCount = 0;
+  state.pcCommFailCount = 0;
+  if (state.lastDualCommResult?.error) state.lastDualCommResult = null;
+  if (state.lastPcCommResult?.error) state.lastPcCommResult = null;
+  renderDualCommStatus(state.status, state.telem);
+  showToast(tl("已清零通信失败计数", "Communication Fail Counter Reset"), "", "ok", 1800);
 });
 
 function renderStandbyGauges(board) {
@@ -1235,6 +1606,7 @@ function renderStandbyGauges(board) {
   renderMotorStatus(board, snap.motors, snap.canEsr);
 
   updateOrRenderDashboardGauges(board, r);
+  renderDualCommStatus(state.status, snap);
 
   if (board === "GIMBAL" || board === "ONE") {
     const pDeg = r["gimbal_dbg_imu_pitch_deg"] ?? r["dmImu.pitch"];
@@ -1712,16 +2084,23 @@ $("selBoard").onchange = async (e) => {
     showToast("已切换目标板视图", `${e.target.value}（仅切换界面/待编目标；如需更新固件请点编译并烧录）`, "ok", 2800);
   } catch (err) { toastError(err); }
 };
-$("btnConnect").onclick = () => withBusy($("btnConnect"), "⏳ 连接中...", "连接 DAP-Link SWD", async () => {
-  const probes = state.status?.probes || [];
-  const idx = Number($("selProbe").value || 0);
-  const st = await rpc("connect", { probe: probes[idx] || null, speedKhz: 4000 });
-  renderStatus(st);
-  const msg = st.identityMatch?.ok
-    ? `验证通过 (${st.mcuIdentity.carName}/${st.mcuIdentity.boardName})`
-    : (st.identityMatch?.reason || "SWD 已连接");
-  appendLog(`DAP-Link SWD 已连接: ${msg}`);
-  showToast("SWD 连接成功", msg, st.identityMatch?.ok ? "ok" : "warn", 4500);
+// Connect / Disconnect / E-Stop
+$("btnConnect").onclick = () => runWithToolchainGate({
+  mode: "flash",
+  btn: $("btnConnect"),
+  busyText: tl("⏳ 连接中...", "⏳ Connecting..."),
+  title: tl("连接 DAP-Link SWD", "Connect DAP-Link SWD"),
+  fn: async () => {
+    const probes = state.status?.probes || [];
+    const idx = Number($("selProbe").value || 0);
+    const st = await rpc("connect", { probe: probes[idx] || null, speedKhz: 4000 });
+    renderStatus(st);
+    const msg = st.identityMatch?.ok
+      ? `验证通过 (${st.mcuIdentity.carName}/${st.mcuIdentity.boardName})`
+      : (st.identityMatch?.reason || "SWD 已连接");
+    appendLog(`DAP-Link SWD 已连接: ${msg}`);
+    showToast("SWD 连接成功", msg, st.identityMatch?.ok ? "ok" : "warn", 4500);
+  },
 });
 $("btnDisconnect").onclick = () => withBusy($("btnDisconnect"), "⏳ 断开中...", "断开 SWD 连接", async () => {
   await rpc("disconnect");
@@ -1747,40 +2126,64 @@ function getTargetBoardMacro() {
   const board = $("selBoard").value;
   return `${car}_${board}_BOARD`;
 }
-$("btnInspectElf").onclick = () => withBusy($("btnInspectElf"), "⏳ 解析中...", "刷新并解析 ELF 符号表", async () => {
-  await rpc("elf.inspect");
-  const st = await rpc("status.get");
-  renderStatus(st);
-  const id = st.elfInfo?.fwIdentity;
-  showToast("ELF 解析完成", id ? `${id.carName}/${id.boardName} @ ${id.time} (${st.elfInfo.symbolCount} 符号)` : "ELF 已更新", "ok");
+$("btnInspectElf").onclick = () => runWithToolchainGate({
+  mode: "elf",
+  btn: $("btnInspectElf"),
+  busyText: tl("⏳ 解析中...", "⏳ Inspecting..."),
+  title: tl("刷新并解析 ELF 符号表", "Refresh & Inspect ELF Symbols"),
+  fn: async () => {
+    await rpc("elf.inspect");
+    const st = await rpc("status.get");
+    renderStatus(st);
+    const id = st.elfInfo?.fwIdentity;
+    showToast("ELF 解析完成", id ? `${id.carName}/${id.boardName} @ ${id.time} (${st.elfInfo.symbolCount} 符号)` : "ELF 已更新", "ok");
+  },
 });
-$("btnBuildOnly").onclick = () => withBusy($("btnBuildOnly"), "⏳ 编译中...", `切换并编译 ${getTargetBoardMacro()}`, async () => {
-  const macro = getTargetBoardMacro();
-  appendLog(`切换板型宏并编译 ${macro}...`);
-  const res = await rpc("build.run", { car: $("selCar").value, activeBoard: macro });
-  appendLog("CMake 编译完成！");
-  showToast("编译完成", res.elfInfo ? `${res.elfInfo.carName}/${res.elfInfo.boardName} @ ${res.elfInfo.time}` : macro, "ok");
+$("btnBuildOnly").onclick = () => runWithToolchainGate({
+  mode: "build",
+  btn: $("btnBuildOnly"),
+  busyText: tl("⏳ 编译中...", "⏳ Building..."),
+  title: `切换并编译 ${getTargetBoardMacro()}`,
+  fn: async () => {
+    const macro = getTargetBoardMacro();
+    appendLog(`切换板型宏并编译 ${macro}...`);
+    const res = await rpc("build.run", { car: $("selCar").value, activeBoard: macro });
+    appendLog("CMake 编译完成！");
+    showToast("编译完成", res.elfInfo ? `${res.elfInfo.carName}/${res.elfInfo.boardName} @ ${res.elfInfo.time}` : macro, "ok");
+  },
 });
-$("btnFlashOnly").onclick = () => withBusy($("btnFlashOnly"), "⏳ 烧录中...", "OpenOCD 烧录当前 ELF", async () => {
-  const probes = state.status?.probes || [];
-  const idx = Number($("selProbe").value || 0);
-  appendLog("开始通过 OpenOCD 烧录 ELF...");
-  await rpc("flash.run", { probe: probes[idx] || null, reconnect: true });
-  renderStatus(await rpc("status.get"));
-  appendLog("烧录校验完成并已重连 SWD！");
-  showToast("烧录成功并重连", "已核验 JFT1 固件签名", "ok", 4500);
+$("btnFlashOnly").onclick = () => runWithToolchainGate({
+  mode: "flash",
+  btn: $("btnFlashOnly"),
+  busyText: tl("⏳ 烧录中...", "⏳ Flashing..."),
+  title: tl("OpenOCD 烧录当前 ELF", "Flash Current ELF via OpenOCD"),
+  fn: async () => {
+    const probes = state.status?.probes || [];
+    const idx = Number($("selProbe").value || 0);
+    appendLog("开始通过 OpenOCD 烧录 ELF...");
+    await rpc("flash.run", { probe: probes[idx] || null, reconnect: true });
+    renderStatus(await rpc("status.get"));
+    appendLog("烧录校验完成并已重连 SWD！");
+    showToast("烧录成功并重连", "已核验 JFT1 固件签名", "ok", 4500);
+  },
 });
-$("btnBuildFlash").onclick = () => withBusy($("btnBuildFlash"), "⏳ 构建烧录中...", `编译并烧录 ${getTargetBoardMacro()}`, async () => {
-  const macro = getTargetBoardMacro();
-  appendLog(`1/2 编译 ${macro}...`);
-  await rpc("build.run", { car: $("selCar").value, activeBoard: macro });
-  appendLog("2/2 烧录固件并验证 JFT1 签名...");
-  const probes = state.status?.probes || [];
-  const idx = Number($("selProbe").value || 0);
-  await rpc("flash.run", { probe: probes[idx] || null, reconnect: true });
-  renderStatus(await rpc("status.get"));
-  appendLog("一键切换+编译+烧录+验签全部完成！");
-  showToast("构建烧录全部完成", `${macro} 已就绪`, "ok", 4500);
+$("btnBuildFlash").onclick = () => runWithToolchainGate({
+  mode: "build_flash",
+  btn: $("btnBuildFlash"),
+  busyText: tl("⏳ 构建烧录中...", "⏳ Building & Flashing..."),
+  title: `编译并烧录 ${getTargetBoardMacro()}`,
+  fn: async () => {
+    const macro = getTargetBoardMacro();
+    appendLog(`1/2 编译 ${macro}...`);
+    await rpc("build.run", { car: $("selCar").value, activeBoard: macro });
+    appendLog("2/2 烧录固件并验证 JFT1 签名...");
+    const probes = state.status?.probes || [];
+    const idx = Number($("selProbe").value || 0);
+    await rpc("flash.run", { probe: probes[idx] || null, reconnect: true });
+    renderStatus(await rpc("status.get"));
+    appendLog("一键切换+编译+烧录+验签全部完成！");
+    showToast("构建烧录全部完成", `${macro} 已就绪`, "ok", 4500);
+  },
 });
 
 // Backups
@@ -3037,9 +3440,400 @@ $("settingsModal")?.addEventListener("click", (e) => {
   if (e.target === $("settingsModal")) closeSettingsModal();
 });
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && $("settingsModal") && !$("settingsModal").classList.contains("hidden")) {
-    closeSettingsModal();
+  if (e.key === "Escape") {
+    if ($("settingsModal") && !$("settingsModal").classList.contains("hidden")) closeSettingsModal();
+    if ($("toolchainModal") && !$("toolchainModal").classList.contains("hidden")) closeToolchainModal();
   }
+});
+
+// ==================== Toolchain Detection, Directory Scanner & Auto PATH ====================
+const toolchainState = {
+  inspected: null,
+  overridePaths: {},
+  scanNote: "",
+  bannerOverride: null,
+  pendingMode: null,
+  pendingRunner: null,
+};
+
+function isToolchainReadyForMode(inspected, mode = "all") {
+  if (!inspected) return false;
+  if (mode === "build") return Boolean(inspected.readyForBuild);
+  if (mode === "flash") return Boolean(inspected.readyForFlash);
+  if (mode === "elf") return Boolean(inspected.readyForElf);
+  return Boolean(inspected.readyForAll);
+}
+
+function getMissingToolsForMode(inspected, mode = "all") {
+  if (!inspected || !Array.isArray(inspected.tools)) return [];
+  if (mode === "build") return inspected.tools.filter((x) => !x.found && (x.role === "build" || x.role === "elf"));
+  if (mode === "flash") return inspected.tools.filter((x) => !x.found && (x.role === "flash" || x.role === "elf"));
+  if (mode === "elf") return inspected.tools.filter((x) => !x.found && (x.id === "armGdb" || x.id === "armNm"));
+  return inspected.tools.filter((x) => !x.found);
+}
+
+function collectFoundPathsMap(inspected) {
+  const out = {};
+  for (const tool of inspected?.tools || []) {
+    if (tool.found && tool.effectivePath) out[tool.id] = tool.effectivePath;
+  }
+  return out;
+}
+
+function renderToolchainButton() {
+  const btn = $("btnToolchainStatus");
+  if (!btn) return;
+  const tc = toolchainState.inspected;
+  const lbl = t("tc.btn_check");
+  if (!tc) {
+    btn.className = "btn btn-ghost";
+    btn.innerHTML = `🛠 <span>${escHtml(lbl)}</span>`;
+    return;
+  }
+  const total = tc.tools.length;
+  const okCnt = tc.tools.filter((x) => x.found).length;
+  if (tc.readyForAll) {
+    btn.className = "btn btn-ghost toolchain-btn-ok";
+    btn.innerHTML = `🛠 <span>${escHtml(lbl)} (${okCnt}/${total})</span>`;
+  } else {
+    btn.className = "btn btn-ghost toolchain-btn-warn";
+    btn.innerHTML = `⚠ <span>${escHtml(lbl)} (${okCnt}/${total})</span>`;
+  }
+}
+
+function renderToolchainModal() {
+  const tc = toolchainState.inspected;
+  if (!tc) return;
+  const mode = toolchainState.pendingMode || "all";
+  const missingReq = getMissingToolsForMode(tc, mode);
+  const missingAll = tc.tools.filter((x) => !x.found);
+  const readyForPending = isToolchainReadyForMode(tc, mode);
+
+  const banner = $("toolchainBanner");
+  if (banner) {
+    banner.style.cssText = "";
+    if (toolchainState.bannerOverride) {
+      banner.className = `banner ${toolchainState.bannerOverride.level || "warn"}`;
+      banner.textContent = toolchainState.bannerOverride.text;
+    } else if (missingReq.length > 0) {
+      const names = missingReq.map((x) => x.exeName).join(", ");
+      banner.className = "banner error";
+      banner.textContent = tl(
+        `检测到当前电脑缺少所需工具链 (${names})，无法直接继续操作。请选择本地已放置工具链的文件夹进行自动识别。`,
+        `Missing required tools (${names}) on this PC. Select a local toolchain folder below to detect available tools.`
+      );
+    } else if (missingAll.length > 0) {
+      const names = missingAll.map((x) => x.exeName).join(", ");
+      banner.className = "banner warn";
+      banner.textContent = tl(
+        `部分编译工具暂未找到 (${names})；如需本地编译固件，请选择包含对应工具的文件夹。`,
+        `Some build tools are still missing (${names}); pick a local toolchain folder if firmware compilation is needed.`
+      );
+    } else if (toolchainState.pendingRunner) {
+      banner.className = "banner";
+      banner.style.borderColor = "var(--green)";
+      banner.style.color = "#bbf7d0";
+      banner.textContent = tl(
+        "✔ 所需工具链已全部就绪！可按需自动写入环境变量，或直接点击【保存并继续执行】。",
+        "✔ Required toolchain is ready! You can configure Windows PATH below or click Save & Continue."
+      );
+    } else {
+      banner.className = "banner hidden";
+    }
+  }
+
+  const scanNoteEl = $("toolchainScanNote");
+  if (scanNoteEl) {
+    if (toolchainState.scanNote) {
+      scanNoteEl.textContent = toolchainState.scanNote;
+      scanNoteEl.classList.remove("hidden");
+    } else {
+      scanNoteEl.classList.add("hidden");
+    }
+  }
+
+  const tbody = $("toolchainTableBody");
+  if (tbody) {
+    tbody.innerHTML = tc.tools.map((item) => {
+      const label = tl(item.labelZh, item.labelEn);
+      const roleLbl = tl(item.roleLabelZh, item.roleLabelEn);
+      const srcTag = item.source === "scanned"
+        ? tl("本次扫描", "Scanned")
+        : item.source === "path"
+          ? tl("系统 PATH", "PATH")
+          : item.source === "config"
+            ? tl("当前配置", "Config")
+            : tl("缺失", "Missing");
+      const statusHtml = item.found
+        ? `<span class="pill pill-ok">✓ ${escHtml(srcTag)}</span>`
+        : `<span class="pill pill-err">✕ ${tl("未找到", "Not Found")}</span>`;
+      let envHtml = `<span class="pill pill-dim">--</span>`;
+      if (item.found) {
+        if (item.inMachinePath && item.inUserPath) envHtml = `<span class="pill pill-ok">${tl("系统+用户 PATH", "Sys+User PATH")}</span>`;
+        else if (item.inMachinePath) envHtml = `<span class="pill pill-ok">${tl("系统 PATH ✓", "System PATH ✓")}</span>`;
+        else if (item.inUserPath) envHtml = `<span class="pill pill-ok">${tl("用户 PATH ✓", "User PATH ✓")}</span>`;
+        else envHtml = `<span class="pill pill-warn">${tl("未加入 PATH", "Not in PATH")}</span>`;
+      }
+      const pathText = item.found ? item.effectivePath : `${item.exeName} (${tl("待选择目录", "Needs folder")})`;
+      return `
+        <tr>
+          <td><strong>${escHtml(label)}</strong><div style="font-size:0.78rem;color:var(--text-dim);font-family:var(--mono)">${escHtml(item.exeName)}</div></td>
+          <td><span class="pill pill-dim">${escHtml(roleLbl)}</span></td>
+          <td>${statusHtml}</td>
+          <td class="toolchain-path-cell">${escHtml(pathText)}</td>
+          <td>${envHtml}</td>
+        </tr>
+      `;
+    }).join("");
+  }
+
+  const scope = $("selToolchainPathScope")?.value || "user";
+  const targetDirs = scope === "machine" ? tc.dirsMissingFromMachinePath : tc.dirsMissingFromUserPath;
+  const envSum = $("toolchainEnvSummary");
+  const pendBox = $("toolchainPendingDirs");
+  const btnAddPath = $("btnToolchainAddPath");
+
+  if (tc.allFoundDirs.length === 0) {
+    if (envSum) { envSum.className = "pill pill-dim"; envSum.textContent = tl("未识别工具", "No Tools"); }
+    if (pendBox) pendBox.textContent = tl("尚未在本机或所选文件夹检测到工具链目录。", "No local toolchain directories detected yet.");
+    if (btnAddPath) btnAddPath.disabled = true;
+  } else if (targetDirs.length === 0) {
+    if (envSum) { envSum.className = "pill pill-ok"; envSum.textContent = tl("环境变量已就绪 ✓", "PATH Ready ✓"); }
+    if (pendBox) {
+      pendBox.textContent = tl(
+        "所有已识别工具的 bin 目录均已存在于当前选定的 Windows PATH 中，无需重复添加。",
+        "All detected bin directories are already present in the selected Windows PATH."
+      );
+    }
+    if (btnAddPath) btnAddPath.disabled = true;
+  } else {
+    if (envSum) {
+      envSum.className = "pill pill-warn";
+      envSum.textContent = tl(`待写入 ${targetDirs.length} 个目录`, `${targetDirs.length} Dir(s) to Add`);
+    }
+    if (pendBox) {
+      pendBox.innerHTML = `<strong>${tl("将自动追加以下目录：", "Directories to append:")}</strong><br>${targetDirs.map(escHtml).join("<br>")}`;
+    }
+    if (btnAddPath) btnAddPath.disabled = false;
+  }
+
+  const saveBtn = $("btnToolchainSaveCfg");
+  if (saveBtn) saveBtn.disabled = Object.keys(collectFoundPathsMap(tc)).length === 0;
+
+  const procBtn = $("btnToolchainProceed");
+  if (procBtn) {
+    procBtn.classList.toggle("hidden", !toolchainState.pendingRunner);
+    procBtn.disabled = !readyForPending;
+  }
+}
+
+async function refreshToolchainStatus() {
+  const inspected = await rpc("toolchain.inspect", { includeRegistryPath: true });
+  toolchainState.inspected = inspected;
+  renderToolchainButton();
+  if (!$("toolchainModal")?.classList.contains("hidden")) renderToolchainModal();
+  return inspected;
+}
+
+async function openToolchainModal({ mode = "all", pendingRunner = null, scanNote = "" } = {}) {
+  toolchainState.pendingMode = mode;
+  toolchainState.pendingRunner = pendingRunner;
+  toolchainState.scanNote = scanNote;
+  $("toolchainModal")?.classList.remove("hidden");
+  try {
+    await refreshToolchainStatus();
+  } catch (e) {
+    if (/未知 RPC 方法|toolchain\.inspect/i.test(String(e?.message || e))) {
+      const banner = $("toolchainBanner");
+      if (banner) {
+        banner.className = "banner warn";
+        banner.textContent = tl(
+          "当前后台 Node 服务仍是更新前启动的旧进程，请完全关闭软件后重新打开 JellyfishTuner.exe。",
+          "The running Node backend is from an older session. Please close and reopen JellyfishTuner.exe."
+        );
+      }
+    } else {
+      toastError(e);
+    }
+  }
+}
+
+function closeToolchainModal({ clearPending = true } = {}) {
+  $("toolchainModal")?.classList.add("hidden");
+  toolchainState.bannerOverride = null;
+  if (clearPending) {
+    toolchainState.pendingMode = null;
+    toolchainState.pendingRunner = null;
+  }
+}
+
+async function scanSelectedToolchainDir(dir) {
+  const cleanDir = String(dir || "").trim();
+  if (!cleanDir) {
+    const msg = tl("路径为空，请先选择或输入非空工具链文件夹（未执行查找）。", "Folder path is empty; select a non-empty folder first.");
+    toolchainState.bannerOverride = { level: "warn", text: `⚠ ${msg}` };
+    toolchainState.scanNote = "";
+    renderToolchainModal();
+    showToast(tl("目录为空", "Empty Path"), msg, "warn", 3500);
+    return { scan: { isEmptyDir: true, foundCount: 0, found: {} }, skippedEmpty: true };
+  }
+  $("inpToolchainScanDir").value = cleanDir;
+  const res = await rpc("toolchain.scan", { dir: cleanDir, existing: toolchainState.overridePaths });
+  if (res.scan.isEmptyDir) {
+    const warnMsg = tl(
+      `所选文件夹为空（${res.scan.rootDir} 内没有任何文件），已跳过查找。`,
+      `Selected folder is empty (${res.scan.rootDir}); scan skipped.`
+    );
+    toolchainState.bannerOverride = { level: "warn", text: `⚠ ${warnMsg}` };
+    toolchainState.scanNote = warnMsg;
+    renderToolchainButton();
+    renderToolchainModal();
+    showToast(tl("所选文件夹为空", "Selected Folder Is Empty"), tl("该目录不含任何文件，已跳过工具链查找", "No files in directory; scan skipped"), "warn", 4200);
+    return { ...res, skippedEmpty: true };
+  }
+  toolchainState.bannerOverride = null;
+  for (const [k, v] of Object.entries(res.scan.found || {})) {
+    if (v) toolchainState.overridePaths[k] = v;
+  }
+  toolchainState.inspected = res.inspected;
+  toolchainState.scanNote = tl(
+    `已扫描 ${res.scan.rootDir}（遍历 ${res.scan.visitedDirs} 个目录），本次识别到 ${res.scan.foundCount} 项工具。`,
+    `Scanned ${res.scan.rootDir} (${res.scan.visitedDirs} folders); detected ${res.scan.foundCount} tool(s).`
+  );
+  renderToolchainButton();
+  renderToolchainModal();
+  return res;
+}
+
+async function runWithToolchainGate({ mode = "all", btn, busyText, title, fn }) {
+  let tc;
+  try {
+    tc = await refreshToolchainStatus();
+  } catch (e) {
+    if (/未知 RPC 方法|toolchain\.inspect/i.test(String(e?.message || e))) {
+      appendLog(tl("检测到旧版后端进程，跳过工具链预检并直接执行操作（重启上位机可启用新后端）。", "Stale backend process detected; skipping pre-check (restart app to enable)."), "warn");
+      await withBusy(btn, busyText, title, fn);
+      return;
+    }
+    toastError(e);
+    return;
+  }
+  try {
+    if (isToolchainReadyForMode(tc, mode)) {
+      if (tc.configNeedsSync) {
+        const applied = await rpc("toolchain.applyConfig", { paths: tc.effectiveMap });
+        toolchainState.inspected = applied.inspected;
+        renderToolchainButton();
+      }
+      await withBusy(btn, busyText, title, fn);
+      return;
+    }
+    const missing = getMissingToolsForMode(tc, mode).map((x) => x.exeName).join(", ");
+    showToast(
+      tl("请先配置本地工具链", "Toolchain Required"),
+      tl(`缺少: ${missing}`, `Missing: ${missing}`),
+      "warn",
+      5000
+    );
+    await openToolchainModal({
+      mode,
+      pendingRunner: () => withBusy(btn, busyText, title, fn),
+    });
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+$("btnToolchainStatus")?.addEventListener("click", () => {
+  openToolchainModal({ mode: "all", pendingRunner: null });
+});
+$("btnCloseToolchain")?.addEventListener("click", () => closeToolchainModal({ clearPending: true }));
+$("toolchainModal")?.addEventListener("click", (e) => {
+  if (e.target === $("toolchainModal")) closeToolchainModal({ clearPending: true });
+});
+$("selToolchainPathScope")?.addEventListener("change", renderToolchainModal);
+$("btnRefreshToolchain")?.addEventListener("click", () => withBusy($("btnRefreshToolchain"), "⏳", tl("重新探测工具链", "Re-detect Toolchain"), async () => {
+  toolchainState.overridePaths = {};
+  toolchainState.scanNote = "";
+  toolchainState.bannerOverride = null;
+  await refreshToolchainStatus();
+  showToast(tl("工具链状态已刷新", "Toolchain Refreshed"), "", "ok", 1800);
+}));
+$("btnBrowseToolchainDir")?.addEventListener("click", () => withBusy($("btnBrowseToolchainDir"), "⏳", tl("选择本地文件夹", "Select Local Folder"), async () => {
+  const pick = await rpc("toolchain.browseFolder", { initialDir: $("inpToolchainScanDir")?.value || "" });
+  if (pick.canceled || !pick.path) {
+    showToast(tl("已取消选择", "Canceled"), "", "info", 1800);
+    return;
+  }
+  const res = await scanSelectedToolchainDir(pick.path);
+  if (res.skippedEmpty) return;
+  showToast(
+    res.scan.foundCount > 0 ? tl("文件夹扫描完成", "Folder Scan Complete") : tl("未发现匹配工具", "No Matching Tools Found"),
+    res.scan.foundCount > 0
+      ? tl(`已识别 ${res.scan.foundCount} 项工具`, `Found ${res.scan.foundCount} tool(s)`)
+      : tl("该目录下未找到 cmake / ninja / arm-none-eabi / openocd", "No toolchain binaries found under this directory"),
+    res.scan.foundCount > 0 ? "ok" : "warn",
+    3600
+  );
+}));
+$("btnScanToolchainDir")?.addEventListener("click", () => withBusy($("btnScanToolchainDir"), "⏳", tl("扫描指定文件夹", "Scan Folder"), async () => {
+  const res = await scanSelectedToolchainDir($("inpToolchainScanDir")?.value);
+  if (res.skippedEmpty) return;
+  showToast(
+    res.scan.foundCount > 0 ? tl("目录扫描完成", "Folder Scan Complete") : tl("未发现匹配工具", "No Matching Tools Found"),
+    `${res.scan.rootDir} · ${res.scan.foundCount} ${tl("项", "found")}`,
+    res.scan.foundCount > 0 ? "ok" : "warn",
+    3200
+  );
+}));
+$("inpToolchainScanDir")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("btnScanToolchainDir")?.click();
+});
+$("btnToolchainSaveCfg")?.addEventListener("click", () => withBusy($("btnToolchainSaveCfg"), "⏳", tl("保存工具链配置", "Save Toolchain Paths"), async () => {
+  const paths = collectFoundPathsMap(toolchainState.inspected);
+  const res = await rpc("toolchain.applyConfig", { paths });
+  toolchainState.overridePaths = {};
+  toolchainState.inspected = res.inspected;
+  renderToolchainButton();
+  renderToolchainModal();
+  renderStatus(await rpc("status.get"));
+  showToast(tl("工具链路径已保存", "Toolchain Paths Saved"), tl("已写入 config.json 并同步生效", "Saved to config.json"), "ok", 2800);
+}));
+$("btnToolchainAddPath")?.addEventListener("click", () => withBusy($("btnToolchainAddPath"), tl("⏳ 写入中...", "⏳ Updating..."), tl("写入 Windows 环境变量", "Configure Windows PATH"), async () => {
+  const tc = toolchainState.inspected;
+  if (!tc) return;
+  const scope = $("selToolchainPathScope")?.value || "user";
+  const paths = collectFoundPathsMap(tc);
+  const dirs = scope === "machine" ? tc.dirsMissingFromMachinePath : tc.dirsMissingFromUserPath;
+  await rpc("toolchain.applyConfig", { paths });
+  const res = await rpc("toolchain.addToPath", { dirs, scope });
+  toolchainState.overridePaths = {};
+  toolchainState.inspected = res.inspected;
+  renderToolchainButton();
+  renderToolchainModal();
+  const addedCnt = (res.added || []).length;
+  showToast(
+    tl("环境变量配置成功", "Windows PATH Updated"),
+    addedCnt > 0
+      ? tl(`已安全写入 ${addedCnt} 个目录至${scope === "machine" ? "系统" : "用户"} PATH`, `Added ${addedCnt} folder(s) to ${scope} PATH`)
+      : tl("所选目录已在环境变量中", "All folders were already in PATH"),
+    "ok",
+    4200
+  );
+}));
+$("btnToolchainProceed")?.addEventListener("click", async () => {
+  const runner = toolchainState.pendingRunner;
+  const tc = toolchainState.inspected;
+  if (!runner || !tc) return;
+  const paths = collectFoundPathsMap(tc);
+  if (Object.keys(paths).length > 0) {
+    const res = await rpc("toolchain.applyConfig", { paths });
+    toolchainState.overridePaths = {};
+    toolchainState.inspected = res.inspected;
+    renderToolchainButton();
+  }
+  closeToolchainModal({ clearPending: true });
+  await runner();
 });
 document.querySelectorAll("[data-lang-opt]").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -3081,6 +3875,7 @@ $("btnResetSettings")?.addEventListener("click", () => {
     syncSettingsModalState();
     syncUpdateControlsLabel();
     renderStatus(await rpc("status.get"));
+    refreshToolchainStatus().catch(() => {});
     await refreshBackups();
     await refreshComList();
     await refreshGitAuth().catch(() => {});

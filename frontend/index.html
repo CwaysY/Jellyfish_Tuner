@@ -158,6 +158,7 @@
               <p data-i18n="dash.desc">实时无侵入 SWD 遥测监视、ELF ↔ MCU 身份签名校验与双板独立烧录控制</p>
             </div>
             <div class="btn-row">
+              <button id="btnToolchainStatus" class="btn btn-ghost" data-i18n-title="tc.btn_title" title="检测本地 CMake / Ninja / ARM-GCC / OpenOCD 工具链与自动配置环境变量">🛠 <span data-i18n="tc.btn_check">工具链检查</span></button>
               <button id="btnKillOpenocd" class="btn btn-ghost" data-i18n="dash.kill_ocd">清理残留 OpenOCD</button>
               <button id="btnBuildFlash" class="btn btn-red" data-i18n="dash.build_flash" data-i18n-title="dash.build_flash_title" title="先切换 robot_param.h 目标板宏并执行 CMake 编译，再烧录并验签">切换宏 + 编译并烧录当前板</button>
             </div>
@@ -204,12 +205,28 @@
             </div>
           </div>
 
-          <div class="chamfer-card">
-            <div class="card-head">
-              <span class="card-title" data-i18n="dash.backup_title">工作区配置回滚与历史备份</span>
-              <button id="btnRefreshBackups" class="btn btn-sm btn-ghost" data-i18n="dash.backup_refresh">刷新备份</button>
+          <div class="two-col">
+            <div class="chamfer-card" id="dualCommCard">
+              <div class="card-head">
+                <span class="card-title" data-i18n="dash.dual_title">双板 CAN2 &amp; 小电脑通信检测</span>
+                <span id="badgeDualComm" class="pill pill-off">未连接</span>
+              </div>
+              <p class="card-desc" data-i18n="dash.dual_desc">支持任意一板发起 CAN2 双板闭环测试；接入云台 C 板时还可检测与小电脑（USB CDC 91B/52B）的实时收发连通性。</p>
+              <div id="dualCommDetail" class="kv-grid"></div>
+              <div class="card-actions">
+                <button id="btnTestDualComm" class="btn btn-gold" data-i18n="dash.dual_btn" disabled>🔗 双板 CAN 通信测试</button>
+                <button id="btnTestPcComm" class="btn btn-ghost" data-i18n="dash.pc_btn" disabled>🖥 云台 ↔ 小电脑通信测试</button>
+                <button id="btnResetCommFails" class="btn btn-sm btn-ghost" data-i18n="dash.comm_reset_fail" disabled>清零失败次数</button>
+              </div>
             </div>
-            <div id="backupsList" class="backup-list"></div>
+
+            <div class="chamfer-card">
+              <div class="card-head">
+                <span class="card-title" data-i18n="dash.backup_title">工作区配置回滚与历史备份</span>
+                <button id="btnRefreshBackups" class="btn btn-sm btn-ghost" data-i18n="dash.backup_refresh">刷新备份</button>
+              </div>
+              <div id="backupsList" class="backup-list"></div>
+            </div>
           </div>
         </section>
 
@@ -739,6 +756,74 @@
       <div class="card-actions" style="justify-content:flex-end">
         <button id="btnResetSettings" class="btn btn-ghost" data-i18n="set.reset">恢复默认</button>
         <button id="btnDoneSettings" class="btn btn-gold" data-i18n="set.done">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toolchain Detection & Auto PATH Setup Modal -->
+  <div id="toolchainModal" class="modal hidden">
+    <div class="chamfer-card toolchain-modal-box">
+      <div class="card-head">
+        <span class="card-title" data-i18n="tc.title">编译与烧录工具链检测 · 自动环境变量配置</span>
+        <button id="btnCloseToolchain" class="btn btn-sm btn-ghost" data-i18n="modal.close">关闭</button>
+      </div>
+
+      <div id="toolchainBanner" class="banner hidden"></div>
+
+      <div class="settings-stack">
+        <div class="settings-group">
+          <div class="settings-group-head">
+            <div>
+              <div class="settings-group-title" data-i18n="tc.scan_lbl">选择本地工具链目录</div>
+              <div class="settings-group-desc" data-i18n="tc.scan_desc">请选择工具链所在文件夹（支持顶层解压目录或单个工具文件夹，将自动扫描识别 cmake / ninja / arm-none-eabi / openocd）。</div>
+            </div>
+            <button id="btnRefreshToolchain" type="button" class="btn btn-sm btn-ghost" data-i18n="tc.rescan">⟳ 重新探测</button>
+          </div>
+          <div class="param-row">
+            <input id="inpToolchainScanDir" type="text" class="rog-input flex1" data-i18n-placeholder="tc.scan_ph" placeholder="输入或点击右侧选择文件夹，例如 D:\Toolchain ..." />
+            <button id="btnBrowseToolchainDir" type="button" class="btn btn-gold" data-i18n="tc.browse">📂 选择文件夹扫描</button>
+            <button id="btnScanToolchainDir" type="button" class="btn btn-ghost" data-i18n="tc.scan_btn">🔍 扫描路径</button>
+          </div>
+          <div id="toolchainScanNote" class="mini-note hidden"></div>
+        </div>
+
+        <div class="table-box scroll">
+          <table class="rog-tbl toolchain-tbl">
+            <thead>
+              <tr>
+                <th data-i18n="tc.col_tool">工具</th>
+                <th data-i18n="tc.col_role">用途</th>
+                <th data-i18n="tc.col_status">状态</th>
+                <th data-i18n="tc.col_path">识别路径</th>
+                <th data-i18n="tc.col_env">环境变量 (PATH)</th>
+              </tr>
+            </thead>
+            <tbody id="toolchainTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="settings-group">
+          <div class="settings-group-head">
+            <div>
+              <div class="settings-group-title" data-i18n="tc.env_lbl">自动配置系统 / 用户环境变量 (PATH)</div>
+              <div class="settings-group-desc" data-i18n="tc.env_desc">检测到有效编译/烧录工具后，可一键将所属 bin 目录安全写入 Windows PATH（保留原有变量，不截断超长路径）。</div>
+            </div>
+            <span id="toolchainEnvSummary" class="pill pill-dim">--</span>
+          </div>
+          <div class="param-row">
+            <select id="selToolchainPathScope" class="rog-select flex1">
+              <option value="user" data-i18n="tc.scope_user">用户环境变量 PATH（推荐 · 无需管理员权限）</option>
+              <option value="machine" data-i18n="tc.scope_machine">系统环境变量 PATH（对所有用户生效 · 需管理员授权）</option>
+            </select>
+            <button id="btnToolchainAddPath" type="button" class="btn btn-gold" data-i18n="tc.apply_path">⚡ 一键配置环境变量</button>
+          </div>
+          <div id="toolchainPendingDirs" class="mini-note"></div>
+        </div>
+      </div>
+
+      <div class="card-actions" style="justify-content:flex-end">
+        <button id="btnToolchainSaveCfg" type="button" class="btn btn-ghost" data-i18n="tc.save_cfg">💾 仅保存到上位机配置</button>
+        <button id="btnToolchainProceed" type="button" class="btn btn-red hidden" data-i18n="tc.proceed">▶ 保存并继续执行</button>
       </div>
     </div>
   </div>

@@ -15,6 +15,7 @@ const dm = require("./backend/dm_imu_protocol");
 const oc = require("./backend/openocd_client");
 const cal = require("./backend/calibrator");
 const gm = require("./backend/github_manager");
+const tm = require("./backend/toolchain_manager");
 const { createServer } = require("./backend/server");
 const http = require("http");
 
@@ -28,6 +29,7 @@ async function main() {
     "backend/calibrator.js",
     "backend/github_manager.js",
     "backend/git_cred_helper.js",
+    "backend/toolchain_manager.js",
     "backend/server.js",
     "frontend/i18n.js",
     "frontend/app.js",
@@ -230,7 +232,28 @@ async function main() {
     fs.existsSync(path.join(ROOT, "bin/jellyfish.ico")),
     "Frontend and launcher assets must include SpongeBob Jellyfish icons instead of old geometric polygon"
   );
+  assert(
+    html.includes("btnToolchainStatus") &&
+    html.includes("toolchainModal") &&
+    html.includes("btnBrowseToolchainDir") &&
+    html.includes("btnToolchainAddPath") &&
+    html.includes("dualCommCard") &&
+    html.includes("btnTestDualComm") &&
+    html.includes("btnTestPcComm") &&
+    html.includes("btnResetCommFails"),
+    "Frontend HTML must include toolchain checker, dual-board CAN, Mini-PC comm, and fail-reset controls"
+  );
   const appSrcCheck = fs.readFileSync(path.join(ROOT, "frontend/app.js"), "utf8");
+  assert(
+    appSrcCheck.includes("runWithToolchainGate") &&
+    appSrcCheck.includes('rpc("toolchain.scan"') &&
+    appSrcCheck.includes('rpc("comm.dualTest"') &&
+    appSrcCheck.includes('rpc("comm.pcTest"') &&
+    appSrcCheck.includes("renderDualCommStatus") &&
+    appSrcCheck.includes("runAutoConnectCommTests") &&
+    appSrcCheck.includes("commFailCount"),
+    "app.js must implement toolchain checks, auto 2x comm test on SWD connect, failure counter, and Mini-PC comm test"
+  );
   assert(appSrcCheck.includes("data-gauge-needle") && appSrcCheck.includes("updateOrRenderDashboardGauges"), "app.js must implement BMW M4 needle gauges with in-place updates");
   assert(
     appSrcCheck.includes("stepGaugeAnimations") &&
@@ -290,40 +313,44 @@ async function main() {
   assert(sbJson.ok, "serial_bridge list failed");
   console.log("  serial_bridge COM ports:", sbJson.result.map((p) => `${p.port}(${p.description})`));
 
-  console.log("=== 5. Both GIMBAL & CHASSIS ELF Build + DWARF Inspection ===");
-  const rpPath = path.join(cfg.workspaceDir, "application/robot_param.h");
-  const rpBeforeBuild = fs.readFileSync(rpPath, "utf8");
-  const hadChassisActive = /^\s*#define\s+SENTRY_CHASSIS_BOARD\b/m.test(rpBeforeBuild);
-  try {
-    // Verify GIMBAL ELF
-    cm.applyPatch(cfg.workspaceDir, "SENTRY", { activeBoard: "SENTRY_GIMBAL_BOARD" });
-    await cm.runCmakeBuild(cfg.workspaceDir, cfg.cmakeExe);
-    const gmElf = elf.inspectElf(cfg.elfPath, cfg);
-    assert.strictEqual(gmElf.fwIdentity.boardName, "GIMBAL");
-    const missingGm = ["g_gimbal_tuner_estop", "yaw_motor", "pitch_motor", "friction_l", "friction_r", "loader", "hcan1", "hcan2"].filter((k) => !gmElf.symbols[k]);
-    const missingOff = ["DM_T_MOS", "DM_STOP_FLAG", "DM_COMM_DAEMON", "DJI_ECD", "DJI_SPEED", "DJI_CURRENT", "DJI_DAEMON", "DAEMON_TEMP", "CAN_HANDLE", "CAN_TX_ID", "CAN_RX_ID"].filter((k) => gmElf.offsets[k] === undefined);
-    assert.strictEqual(missingGm.length, 0, `Missing Gimbal DWARF symbols: ${missingGm}`);
-    assert.strictEqual(missingOff.length, 0, `Missing struct offsets: ${missingOff}`);
-    console.log(`  GIMBAL ELF: syms=${Object.keys(gmElf.symbols).length}, offsets=${Object.keys(gmElf.offsets).length}`);
+  if (!process.argv.includes("--skip-fw-build")) {
+    console.log("=== 5. Both GIMBAL & CHASSIS ELF Build + DWARF Inspection ===");
+    const rpPath = path.join(cfg.workspaceDir, "application/robot_param.h");
+    const rpBeforeBuild = fs.readFileSync(rpPath, "utf8");
+    const hadChassisActive = /^\s*#define\s+SENTRY_CHASSIS_BOARD\b/m.test(rpBeforeBuild);
+    try {
+      // Verify GIMBAL ELF
+      cm.applyPatch(cfg.workspaceDir, "SENTRY", { activeBoard: "SENTRY_GIMBAL_BOARD" });
+      await cm.runCmakeBuild(cfg.workspaceDir, cfg.cmakeExe);
+      const gmElf = elf.inspectElf(cfg.elfPath, cfg);
+      assert.strictEqual(gmElf.fwIdentity.boardName, "GIMBAL");
+      const missingGm = ["g_gimbal_tuner_estop", "yaw_motor", "pitch_motor", "friction_l", "friction_r", "loader", "hcan1", "hcan2"].filter((k) => !gmElf.symbols[k]);
+      const missingOff = ["DM_T_MOS", "DM_STOP_FLAG", "DM_COMM_DAEMON", "DJI_ECD", "DJI_SPEED", "DJI_CURRENT", "DJI_DAEMON", "DAEMON_TEMP", "CAN_HANDLE", "CAN_TX_ID", "CAN_RX_ID"].filter((k) => gmElf.offsets[k] === undefined);
+      assert.strictEqual(missingGm.length, 0, `Missing Gimbal DWARF symbols: ${missingGm}`);
+      assert.strictEqual(missingOff.length, 0, `Missing struct offsets: ${missingOff}`);
+      console.log(`  GIMBAL ELF: syms=${Object.keys(gmElf.symbols).length}, offsets=${Object.keys(gmElf.offsets).length}`);
 
-    // Verify CHASSIS ELF
-    cm.applyPatch(cfg.workspaceDir, "SENTRY", { activeBoard: "SENTRY_CHASSIS_BOARD" });
-    await cm.runCmakeBuild(cfg.workspaceDir, cfg.cmakeExe);
-    const chElf = elf.inspectElf(cfg.elfPath, cfg);
-    assert.strictEqual(chElf.fwIdentity.boardName, "CHASSIS");
-    const missingCh = [
-      "g_chassis_tuner_estop", "g_chassis_calib_cmd", "s_Kv", "s_state", "s_z_t", "LEG_CALIB[0].zero_deg",
-      "s_in.q[0]", "s_out.q_star[0]", "s_out.dbg.f_att[0]", "Chassis_IMU_data",
-      "hip[0]", "hip[3]", "driven[0]", "driven[3]", "hcan1", "hcan2",
-    ].filter((k) => !chElf.symbols[k]);
-    console.log(`  CHASSIS ELF: syms=${Object.keys(chElf.symbols).length}, missingCritical=${JSON.stringify(missingCh)}, INS_PITCH_off=${chElf.offsets.INS_PITCH}`);
-    assert.strictEqual(missingCh.length, 0, `Missing Chassis DWARF symbols: ${missingCh}`);
-  } finally {
-    fs.writeFileSync(rpPath, rpBeforeBuild, "utf8");
-    await cm.runCmakeBuild(cfg.workspaceDir, cfg.cmakeExe);
-    const restoredId = elf.inspectElf(cfg.elfPath, cfg).fwIdentity;
-    assert.strictEqual(restoredId.boardName, hadChassisActive ? "CHASSIS" : "GIMBAL");
-    console.log(`  Restored & rebuilt active ELF: ${restoredId.carName}/${restoredId.boardName} @ ${restoredId.time}`);
+      // Verify CHASSIS ELF
+      cm.applyPatch(cfg.workspaceDir, "SENTRY", { activeBoard: "SENTRY_CHASSIS_BOARD" });
+      await cm.runCmakeBuild(cfg.workspaceDir, cfg.cmakeExe);
+      const chElf = elf.inspectElf(cfg.elfPath, cfg);
+      assert.strictEqual(chElf.fwIdentity.boardName, "CHASSIS");
+      const missingCh = [
+        "g_chassis_tuner_estop", "g_chassis_calib_cmd", "s_Kv", "s_state", "s_z_t", "LEG_CALIB[0].zero_deg",
+        "s_in.q[0]", "s_out.q_star[0]", "s_out.dbg.f_att[0]", "Chassis_IMU_data",
+        "hip[0]", "hip[3]", "driven[0]", "driven[3]", "hcan1", "hcan2",
+      ].filter((k) => !chElf.symbols[k]);
+      console.log(`  CHASSIS ELF: syms=${Object.keys(chElf.symbols).length}, missingCritical=${JSON.stringify(missingCh)}, INS_PITCH_off=${chElf.offsets.INS_PITCH}`);
+      assert.strictEqual(missingCh.length, 0, `Missing Chassis DWARF symbols: ${missingCh}`);
+    } finally {
+      fs.writeFileSync(rpPath, rpBeforeBuild, "utf8");
+      await cm.runCmakeBuild(cfg.workspaceDir, cfg.cmakeExe);
+      const restoredId = elf.inspectElf(cfg.elfPath, cfg).fwIdentity;
+      assert.strictEqual(restoredId.boardName, hadChassisActive ? "CHASSIS" : "GIMBAL");
+      console.log(`  Restored & rebuilt active ELF: ${restoredId.carName}/${restoredId.boardName} @ ${restoredId.time}`);
+    }
+  } else {
+    console.log("=== 5. Skipped Firmware ELF Rebuild (--skip-fw-build) ===");
   }
 
   // Clean synthetic backups created by this test run
@@ -480,6 +507,234 @@ async function main() {
     console.log("  OK branch-aware update check, remote branch checkout, cache isolation, and push clear");
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+
+  console.log("=== 7. Toolchain Directory Scanner, Readiness & Non-Truncating PATH Merge ===");
+  const tcTmp = fs.mkdtempSync(path.join(os.tmpdir(), "jft_tc_test_"));
+  try {
+    const cmakeBin = path.join(tcTmp, "cmake", "bin");
+    const ninjaBin = path.join(tcTmp, "ninja");
+    const armBin = path.join(tcTmp, "arm-gnu", "bin");
+    const ocdBin = path.join(tcTmp, "openocd", "bin");
+    fs.mkdirSync(cmakeBin, { recursive: true });
+    fs.mkdirSync(ninjaBin, { recursive: true });
+    fs.mkdirSync(armBin, { recursive: true });
+    fs.mkdirSync(ocdBin, { recursive: true });
+    fs.mkdirSync(path.join(tcTmp, "openocd", "openocd", "scripts"), { recursive: true });
+    for (const f of [
+      path.join(cmakeBin, "cmake.exe"),
+      path.join(ninjaBin, "ninja.exe"),
+      path.join(armBin, "arm-none-eabi-gcc.exe"),
+      path.join(armBin, "arm-none-eabi-gdb.exe"),
+      path.join(armBin, "arm-none-eabi-nm.exe"),
+      path.join(armBin, "arm-none-eabi-readelf.exe"),
+      path.join(ocdBin, "openocd.exe"),
+    ]) fs.writeFileSync(f, "MZ");
+
+    const emptyDir = path.join(tcTmp, "empty_folder");
+    fs.mkdirSync(emptyDir, { recursive: true });
+    const emptyScan = tm.scanDirectoryForToolchain(emptyDir);
+    assert.strictEqual(emptyScan.isEmptyDir, true);
+    assert.strictEqual(emptyScan.foundCount, 0);
+    const blankScan = tm.scanDirectoryForToolchain("   ");
+    assert.strictEqual(blankScan.isEmptyDir, true);
+
+    const scanRes = tm.scanDirectoryForToolchain(tcTmp);
+    assert.strictEqual(scanRes.foundCount, 7, `Expected all 7 toolchain binaries found, got ${scanRes.foundCount}`);
+    assert.strictEqual(scanRes.found.ninja, path.join(ninjaBin, "ninja.exe"));
+    assert.strictEqual(scanRes.found.openocd, path.join(ocdBin, "openocd.exe"));
+
+    const origPathEnv = process.env.PATH;
+    try {
+      process.env.PATH = "C:\\Windows\\System32";
+      const missInspect = tm.inspectToolchain({ cmakeExe: "Z:\\nope\\cmake.exe" }, { includeRegistryPath: false });
+      assert.strictEqual(missInspect.readyForBuild, false);
+      assert.strictEqual(missInspect.readyForFlash, false);
+      assert.strictEqual(missInspect.readyForAll, false);
+
+      const readyInspect = tm.inspectToolchain({}, { includeRegistryPath: false, overridePaths: scanRes.found });
+      assert.strictEqual(readyInspect.readyForAll, true);
+      assert.strictEqual(readyInspect.allFoundDirs.length, 4);
+
+      const patch = tm.buildConfigPatchFromToolPaths(scanRes.found);
+      assert.strictEqual(patch.ninjaDir, ninjaBin);
+      assert.strictEqual(patch.openocdExe, path.join(ocdBin, "openocd.exe"));
+    } finally {
+      process.env.PATH = origPathEnv;
+    }
+
+    // Verify mergePathEntries preserves %VAR% macros, deduplicates trailing slashes/casing, and never truncates >1024 chars
+    const longPrefix = Array.from({ length: 30 }, (_, i) => `C:\\VeryLongToolDirectoryNumber_${i}_WithPadding`).join(";");
+    const existingRaw = `%SystemRoot%\\system32;${longPrefix};${ninjaBin}\\`;
+    const merged = tm.mergePathEntries(existingRaw, [ninjaBin.toLowerCase(), cmakeBin, ocdBin]);
+    assert(merged.nextRaw.includes("%SystemRoot%\\system32"), "Must preserve existing %VAR% tokens");
+    assert(merged.nextRaw.length > 1500, "Must never truncate PATH past setx 1024-char limit");
+    assert.deepStrictEqual(merged.added, [cmakeBin, ocdBin]);
+
+    // Verify dual-board CAN communication closed-loop test logic & ELF symbol queries
+    const elfInspectorSrc = fs.readFileSync(path.join(ROOT, "backend/elf_inspector.js"), "utf8");
+    for (const sym of [
+      "g_chassis_comm_test_req", "g_chassis_comm_test_ack", "g_chassis_comm_test_ok", "g_chassis_dual_online", "g_chassis_comm_rx_cnt",
+      "g_gimbal_comm_test_req", "g_gimbal_comm_test_ack", "g_gimbal_comm_test_ok", "g_gimbal_dual_online", "g_gimbal_comm_rx_cnt",
+      "g_pc_comm_test_req", "g_pc_comm_test_ack", "g_pc_comm_test_ok", "g_pc_comm_online", "g_pc_comm_rx_cnt", "g_pc_comm_tx_cnt",
+    ]) {
+      assert(elfInspectorSrc.includes(sym), `elf_inspector.js must query ${sym}`);
+    }
+    const mockDualEngine = Object.create(cal.TunerEngine.prototype);
+    mockDualEngine.connected = true;
+    mockDualEngine.config = { activeBoard: "CHASSIS" };
+    mockDualEngine.mcuIdentity = { boardName: "CHASSIS", carName: "SENTRY" };
+    mockDualEngine.identityMatch = { ok: true };
+    mockDualEngine.elfInfo = {
+      symbols: {
+        g_chassis_comm_test_req: { addr: 0x20001000, type: "u8", writable: true },
+        g_chassis_comm_test_ack: { addr: 0x20001001, type: "u8", writable: true },
+        g_chassis_comm_test_ok: { addr: 0x20001002, type: "u8", writable: true },
+        g_chassis_dual_online: { addr: 0x20001003, type: "u8", writable: true },
+        g_chassis_comm_rx_cnt: { addr: 0x20001004, type: "u32", writable: true },
+      },
+    };
+    const mockMem = { req: 0, ack: 0, ok: 0, online: 1, rx: 40 };
+    mockDualEngine.session = {
+      async readTyped(addr) {
+        if (addr === 0x20001000) return mockMem.req;
+        if (addr === 0x20001004) return mockMem.rx;
+        return 0;
+      },
+      async writeTyped(addr, _type, val) {
+        if (addr === 0x20001000) {
+          mockMem.req = val;
+          if (val !== 0) {
+            mockMem.ack = val;
+            mockMem.ok = 1;
+            mockMem.rx += 2;
+          }
+        }
+      },
+      async readMany() {
+        return { ack: mockMem.ack, ok: mockMem.ok, dualOnline: mockMem.online, rxCnt: mockMem.rx };
+      },
+    };
+    const dualRes = await mockDualEngine.testDualBoardComm({ timeoutMs: 500 });
+    assert.strictEqual(dualRes.ok, true);
+    assert.strictEqual(dualRes.token, 1);
+    assert.strictEqual(dualRes.ack, 1);
+    assert.strictEqual(mockMem.req, 0, "Dual-board test must reset req token back to 0 in finally");
+
+    // Verify Mini-PC USB CDC communication check (requires GIMBAL/ONE)
+    mockDualEngine.mcuIdentity = { boardName: "GIMBAL", carName: "SENTRY" };
+    mockDualEngine.elfInfo = {
+      symbols: {
+        g_pc_comm_test_req: { addr: 0x20002000, type: "u8", writable: true },
+        g_pc_comm_test_ack: { addr: 0x20002001, type: "u8", writable: true },
+        g_pc_comm_test_ok: { addr: 0x20002002, type: "u8", writable: true },
+        g_pc_comm_online: { addr: 0x20002003, type: "u8", writable: true },
+        g_pc_comm_rx_cnt: { addr: 0x20002004, type: "u32", writable: true },
+        g_pc_comm_tx_cnt: { addr: 0x20002008, type: "u32", writable: true },
+      },
+    };
+    const pcMem = { req: 0, ack: 7, ok: 0, online: 1, rx: 120, tx: 300 };
+    mockDualEngine.session = {
+      async readTyped(addr) {
+        if (addr === 0x20002000) return pcMem.req;
+        if (addr === 0x20002004) return pcMem.rx;
+        if (addr === 0x20002008) return pcMem.tx;
+        return 0;
+      },
+      async writeTyped(addr, _type, val) {
+        if (addr === 0x20002000) {
+          pcMem.req = val;
+          if (val !== 0) {
+            pcMem.ok = 1;
+            pcMem.ack = 9;
+            pcMem.rx += 1;
+            pcMem.tx += 1;
+          }
+        }
+      },
+      async readMany() {
+        return { ok: pcMem.ok, pcOnline: pcMem.online, ack: pcMem.ack, rxCnt: pcMem.rx, txCnt: pcMem.tx };
+      },
+    };
+    const pcRes = await mockDualEngine.testPcComm({ timeoutMs: 500 });
+    assert.strictEqual(pcRes.ok, true);
+    assert.strictEqual(pcRes.ack, 9);
+    assert.strictEqual(pcRes.pcOnline, true);
+    assert.strictEqual(pcMem.req, 0, "PC comm test must reset g_pc_comm_test_req back to 0 in finally");
+
+    // Verify frontend runAutoConnectCommTests runs 2x CAN2 and 2x Mini-PC checks on GIMBAL/ONE
+    const appJs = fs.readFileSync(path.join(ROOT, "frontend/app.js"), "utf8");
+    assert(appJs.includes("st.elfInfo?.hasPcComm"), "renderStatus must gate auto-test on hasPcComm");
+    assert(appJs.includes("dualLast?.error || pcLast?.error"), "badge status must surface Mini-PC errors alongside CAN status");
+    const fnStart = appJs.indexOf("async function runAutoConnectCommTests(");
+    assert(fnStart >= 0, "runAutoConnectCommTests must exist in frontend/app.js");
+    let depth = 0;
+    let started = false;
+    let fnEnd = -1;
+    for (let i = fnStart; i < appJs.length; i++) {
+      if (appJs[i] === "{") {
+        depth++;
+        started = true;
+      } else if (appJs[i] === "}" && started) {
+        depth--;
+        if (depth === 0) {
+          fnEnd = i + 1;
+          break;
+        }
+      }
+    }
+    assert(fnEnd > fnStart, "Could not slice runAutoConnectCommTests block");
+    const runAutoFnFactory = new Function(
+      "state", "rpc", "renderDualCommStatus", "appendLog", "showBanner", "showToast", "tl",
+      `${appJs.slice(fnStart, fnEnd)}\nreturn runAutoConnectCommTests;`
+    );
+    const rpcCalls = [];
+    const autoToasts = [];
+    const autoState = {
+      commConnSeq: 1,
+      commFailCount: 0,
+      pcCommFailCount: 0,
+      commAutoRunning: false,
+      commAutoProgress: "",
+      lastDualCommResult: null,
+      lastPcCommResult: null,
+      status: {
+        connected: true,
+        mcuIdentity: { boardName: "GIMBAL" },
+        elfInfo: { hasDualComm: true, hasPcComm: true, boardName: "GIMBAL" },
+      },
+      telem: null,
+    };
+    const runAuto = runAutoFnFactory(
+      autoState,
+      async (method) => {
+        rpcCalls.push(method);
+        if (method === "comm.dualTest") {
+          return { ok: true, board: "GIMBAL", token: rpcCalls.length, ack: rpcCalls.length, rttMs: 12 };
+        }
+        if (method === "comm.pcTest") {
+          throw new Error("未检测到小电脑 USB CDC 下行帧 (tx=100, rx=0)");
+        }
+        throw new Error(`Unexpected RPC ${method}`);
+      },
+      () => {},
+      () => {},
+      () => {},
+      (_title, _body, level) => autoToasts.push(level),
+      (zh) => zh
+    );
+    await runAuto(1);
+    assert.deepStrictEqual(rpcCalls, ["comm.dualTest", "comm.dualTest", "comm.pcTest", "comm.pcTest"]);
+    assert.strictEqual(autoState.commFailCount, 0);
+    assert.strictEqual(autoState.pcCommFailCount, 2);
+    assert.strictEqual(autoState.lastDualCommResult?.ok, true);
+    assert.strictEqual(autoState.lastPcCommResult?.ok, false);
+    assert.strictEqual(autoState.lastPcCommResult?.autoRound, "2/2");
+    assert.strictEqual(autoState.commAutoRunning, false);
+    assert.deepStrictEqual(autoToasts, ["err", "err"]);
+    console.log("  OK toolchain directory scanner, empty-dir guard, safe PATH merge, dual-board CAN & Mini-PC comm tests (incl. 2x auto-check)");
+  } finally {
+    fs.rmSync(tcTmp, { recursive: true, force: true });
   }
 
   console.log("\nALL OFFLINE VERIFICATION CHECKS PASSED!");

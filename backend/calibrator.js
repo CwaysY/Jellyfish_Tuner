@@ -8,6 +8,7 @@ const { execFile } = require("child_process");
 const { inspectElf, decodeFwIdentity } = require("./elf_inspector");
 const { OpenOcdSession, listProbes, listOpenOcdProcesses, killAllOpenOcd } = require("./openocd_client");
 const configMgr = require("./config_manager");
+const toolchainMgr = require("./toolchain_manager");
 
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
@@ -489,6 +490,9 @@ class TunerEngine extends EventEmitter {
 
   saveConfig(next) {
     this.config = { ...this.config, ...next };
+    if (this.session && this.config.openocdExe) {
+      this.session.openocdExe = this.config.openocdExe;
+    }
     fs.writeFileSync(this.configPath, JSON.stringify(this.config, null, 2), "utf8");
   }
 
@@ -496,12 +500,29 @@ class TunerEngine extends EventEmitter {
     this.emit("log", { src: "tuner", level, text });
   }
 
+  _resolvedToolsConfig() {
+    const tc = toolchainMgr.inspectToolchain(this.config, { includeRegistryPath: false });
+    return {
+      ...this.config,
+      openocdExe: tc.effectiveMap.openocd || this.config.openocdExe,
+      armGdbExe: tc.effectiveMap.armGdb || this.config.armGdbExe,
+      armNmExe: tc.effectiveMap.armNm || this.config.armNmExe,
+      armReadelfExe: tc.effectiveMap.armReadelf || this.config.armReadelfExe,
+      cmakeExe: tc.effectiveMap.cmake || this.config.cmakeExe,
+      ninjaDir: tc.effectiveMap.ninja ? path.dirname(tc.effectiveMap.ninja) : this.config.ninjaDir,
+    };
+  }
+
   refreshElf() {
     if (!fs.existsSync(this.config.elfPath)) {
       this.elfInfo = null;
       return null;
     }
-    this.elfInfo = inspectElf(this.config.elfPath, this.config);
+    const tools = this._resolvedToolsConfig();
+    if (!fs.existsSync(tools.armNmExe) || !fs.existsSync(tools.armGdbExe)) {
+      throw new Error("缺少 ARM ELF 解析工具 (arm-none-eabi-nm / arm-none-eabi-gdb)，请在【工具链检测与配置】中选择工具链文件夹。");
+    }
+    this.elfInfo = inspectElf(this.config.elfPath, tools);
     return this.elfInfo;
   }
 
@@ -519,6 +540,8 @@ class TunerEngine extends EventEmitter {
         mtimeMs: this.elfInfo.mtimeMs,
         fwIdentity: this.elfInfo.fwIdentity,
         symbolCount: Object.keys(this.elfInfo.symbols).length,
+        hasDualComm: Boolean(this.elfInfo.symbols["g_chassis_comm_test_req"] || this.elfInfo.symbols["g_gimbal_comm_test_req"]),
+        hasPcComm: Boolean(this.elfInfo.symbols["g_pc_comm_test_req"]),
       } : null,
       mcuIdentity: this.mcuIdentity,
       identityMatch: this.identityMatch,
@@ -541,6 +564,11 @@ class TunerEngine extends EventEmitter {
   async _connectImpl({ probe = null, speedKhz = 4000, transport = "swd", quirk = false } = {}) {
     if (this.connected || this.session.proc || this.session.socket) {
       await this._disconnectImpl();
+    }
+    const effTools = this._resolvedToolsConfig();
+    this.session.openocdExe = effTools.openocdExe;
+    if (!fs.existsSync(this.session.openocdExe)) {
+      throw new Error("未找到 OpenOCD (openocd.exe)，请先在【工具链检测与配置】中选择工具链文件夹。");
     }
     this.refreshElf();
     if (!this.elfInfo) throw new Error(`找不到 ELF 文件: ${this.config.elfPath}`);
@@ -629,6 +657,11 @@ class TunerEngine extends EventEmitter {
           killAllOpenOcd();
           await sleep(500);
         }
+      }
+      const effTools = this._resolvedToolsConfig();
+      this.session.openocdExe = effTools.openocdExe;
+      if (!fs.existsSync(this.session.openocdExe)) {
+        throw new Error("未找到 OpenOCD (openocd.exe)，请先在【工具链检测与配置】中选择本地工具链目录。");
       }
       this.refreshElf();
       this.refreshHardwareInventory();
@@ -1117,6 +1150,135 @@ class TunerEngine extends EventEmitter {
       return { ok: true, res, pending: after };
     }
     throw new Error(`不支持的板型: ${board}`);
+  }
+
+  async testDualBoardComm({ timeoutMs = 1200 } = {}) {
+    this._requireReady({ write: true });
+    const board = this.mcuIdentity?.boardName || this.config.activeBoard || "CHASSIS";
+    const pfx = board === "CHASSIS" ? "g_chassis" : "g_gimbal";
+    const reqSym = `${pfx}_comm_test_req`;
+    const ackSym = `${pfx}_comm_test_ack`;
+    const okSym = `${pfx}_comm_test_ok`;
+    const onlineSym = `${pfx}_dual_online`;
+    const rxCntSym = `${pfx}_comm_rx_cnt`;
+
+    const syms = this.elfInfo?.symbols || {};
+    if (!syms[reqSym] || !syms[ackSym] || !syms[okSym]) {
+      throw new Error(`当前 ELF/MCU 固件尚未包含双板通信检测字段 (${reqSym})，请先重新编译并同时烧录底盘与云台 C 板。`);
+    }
+
+    const curReq = Number(await this._readSym(reqSym)) || 0;
+    const token = (curReq % 255) + 1; // guaranteed 1..255 and != curReq
+    const rxBefore = syms[rxCntSym] ? Number(await this._readSym(rxCntSym)) : null;
+
+    const readState = async () => {
+      const reqs = [
+        { key: "ack", addr: syms[ackSym].addr, type: syms[ackSym].type },
+        { key: "ok", addr: syms[okSym].addr, type: syms[okSym].type },
+      ];
+      if (syms[onlineSym]) reqs.push({ key: "dualOnline", addr: syms[onlineSym].addr, type: syms[onlineSym].type });
+      if (syms[rxCntSym]) reqs.push({ key: "rxCnt", addr: syms[rxCntSym].addr, type: syms[rxCntSym].type });
+      return this.session.readMany(reqs);
+    };
+
+    const t0 = Date.now();
+    await this._writeSym(reqSym, token, true);
+    try {
+      while (Date.now() - t0 <= timeoutMs) {
+        await sleep(25);
+        const st = await readState();
+        if (Number(st.ok) === 1 && Number(st.ack) === token) {
+          const rttMs = Date.now() - t0;
+          const rxAfter = Number.isFinite(Number(st.rxCnt)) ? Number(st.rxCnt) : null;
+          return {
+            ok: true,
+            board,
+            mode: board === "ONE" ? "loopback" : "dual_can",
+            token,
+            ack: Number(st.ack),
+            okFlag: 1,
+            dualOnline: Boolean(st.dualOnline),
+            rxCnt: rxAfter,
+            rxDelta: rxBefore !== null && rxAfter !== null ? Math.max(0, rxAfter - rxBefore) : null,
+            rttMs,
+          };
+        }
+      }
+      const last = await readState();
+      const online = Boolean(last.dualOnline);
+      if (!online) {
+        throw new Error(`未检测到对端板 CAN 通信 (${onlineSym}=0)：请确认对端 C 板已上电、已烧录对应新版固件，且 CAN2 板间线束连接正常。`);
+      }
+      throw new Error(`对端板 CAN 在线，但未收到匹配应答 (发送令牌=${token}, ack=${last.ack}, ok=${last.ok})；请确认底盘和云台双板都已烧录含 comm_test 字段的最新固件。`);
+    } finally {
+      await this._writeSym(reqSym, 0, false).catch(() => {});
+    }
+  }
+
+  async testPcComm({ timeoutMs = 1500 } = {}) {
+    this._requireReady({ write: true, board: "GIMBAL" });
+    const board = this.mcuIdentity?.boardName || this.config.activeBoard || "GIMBAL";
+    const reqSym = "g_pc_comm_test_req";
+    const ackSym = "g_pc_comm_test_ack";
+    const okSym = "g_pc_comm_test_ok";
+    const onlineSym = "g_pc_comm_online";
+    const rxSym = "g_pc_comm_rx_cnt";
+    const txSym = "g_pc_comm_tx_cnt";
+
+    const syms = this.elfInfo?.symbols || {};
+    if (!syms[reqSym] || !syms[okSym] || !syms[onlineSym]) {
+      throw new Error(`当前云台 ELF/MCU 固件尚未包含小电脑通信检测字段 (${reqSym})，请先编译并烧录新版云台固件。`);
+    }
+
+    const curReq = Number(await this._readSym(reqSym)) || 0;
+    const token = (curReq % 255) + 1; // non-zero & != curReq so firmware captures fresh s_pc_test_base_rx_cnt
+    const rxBefore = syms[rxSym] ? Number(await this._readSym(rxSym)) : null;
+    const txBefore = syms[txSym] ? Number(await this._readSym(txSym)) : null;
+
+    const readPcState = async () => {
+      const reqs = [
+        { key: "ok", addr: syms[okSym].addr, type: syms[okSym].type },
+        { key: "pcOnline", addr: syms[onlineSym].addr, type: syms[onlineSym].type },
+      ];
+      if (syms[ackSym]) reqs.push({ key: "ack", addr: syms[ackSym].addr, type: syms[ackSym].type });
+      if (syms[rxSym]) reqs.push({ key: "rxCnt", addr: syms[rxSym].addr, type: syms[rxSym].type });
+      if (syms[txSym]) reqs.push({ key: "txCnt", addr: syms[txSym].addr, type: syms[txSym].type });
+      return this.session.readMany(reqs);
+    };
+
+    const t0 = Date.now();
+    await this._writeSym(reqSym, token, true);
+    try {
+      while (Date.now() - t0 <= timeoutMs) {
+        await sleep(30);
+        const st = await readPcState();
+        if (Number(st.ok) === 1 && Number(st.pcOnline) === 1) {
+          const rttMs = Date.now() - t0;
+          const rxAfter = Number.isFinite(Number(st.rxCnt)) ? Number(st.rxCnt) : null;
+          const txAfter = Number.isFinite(Number(st.txCnt)) ? Number(st.txCnt) : null;
+          return {
+            ok: true,
+            board,
+            token,
+            ack: Number(st.ack ?? 0),
+            okFlag: 1,
+            pcOnline: true,
+            rxCnt: rxAfter,
+            txCnt: txAfter,
+            rxDelta: rxBefore !== null && rxAfter !== null ? Math.max(0, rxAfter - rxBefore) : null,
+            txDelta: txBefore !== null && txAfter !== null ? Math.max(0, txAfter - txBefore) : null,
+            rttMs,
+          };
+        }
+      }
+      const last = await readPcState();
+      if (Number(last.pcOnline) !== 1) {
+        throw new Error(`未检测到小电脑 USB CDC 下行帧 (${onlineSym}=0, 200ms 内无合法 52B 帧, tx=${last.txCnt ?? "--"}, rx=${last.rxCnt ?? "--"})：请检查云台 MicroUSB 线连接及小电脑视觉/通信程序是否正在发送。`);
+      }
+      throw new Error(`小电脑链路曾在线，但本轮触发后未收到新的 52B 确认帧 (rx=${last.rxCnt ?? "--"}, ack_seq=${last.ack ?? "--"}, ok=${last.ok})。`);
+    } finally {
+      await this._writeSym(reqSym, 0, false).catch(() => {});
+    }
   }
 
   // ==================== RAM Parameter Tuning ====================

@@ -10,6 +10,7 @@ const { listProbes, listOpenOcdProcesses, killAllOpenOcd } = require("./openocd_
 const configMgr = require("./config_manager");
 const dmImuProto = require("./dm_imu_protocol");
 const { GitHubGitManager } = require("./github_manager");
+const toolchainMgr = require("./toolchain_manager");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const CONFIG_PATH = path.join(ROOT_DIR, "data", "config.json");
@@ -248,6 +249,45 @@ function createServer({ engine, onShutdownRequest = null }) {
         return { ok, openocdProcesses: engine.cachedOpenOcdProcs };
       }
 
+      case "toolchain.inspect":
+        return toolchainMgr.inspectToolchain(engine.config, { includeRegistryPath: params.includeRegistryPath !== false });
+
+      case "toolchain.browseFolder":
+        return toolchainMgr.pickFolderDialog(params.initialDir || "");
+
+      case "toolchain.scan": {
+        const scan = toolchainMgr.scanDirectoryForToolchain(params.dir);
+        const mergedOverrides = { ...(params.existing || {}) };
+        for (const [k, v] of Object.entries(scan.found)) {
+          if (v) mergedOverrides[k] = v;
+        }
+        const inspected = toolchainMgr.inspectToolchain(engine.config, {
+          includeRegistryPath: true,
+          overridePaths: mergedOverrides,
+        });
+        return { scan, inspected };
+      }
+
+      case "toolchain.applyConfig": {
+        const patch = toolchainMgr.buildConfigPatchFromToolPaths(params.paths || {});
+        if (Object.keys(patch).length > 0) {
+          engine.saveConfig(patch);
+          try { engine.refreshElf(); } catch {}
+          broadcast("status", engine.getStatus());
+        }
+        return {
+          ok: true,
+          savedPatch: patch,
+          inspected: toolchainMgr.inspectToolchain(engine.config, { includeRegistryPath: true }),
+        };
+      }
+
+      case "toolchain.addToPath": {
+        const res = await toolchainMgr.addDirsToWindowsPath(params.dirs || [], { scope: params.scope || "user" });
+        const inspected = toolchainMgr.inspectToolchain(engine.config, { includeRegistryPath: true });
+        return { ...res, inspected };
+      }
+
       case "config.save": {
         engine.saveConfig(params);
         engine.refreshElf();
@@ -283,11 +323,23 @@ function createServer({ engine, onShutdownRequest = null }) {
       }
 
       case "build.run": {
+        const tc = toolchainMgr.inspectToolchain(engine.config, { includeRegistryPath: true });
+        if (!tc.readyForBuild) {
+          const miss = tc.tools.filter((t) => tc.missingBuildIds.includes(t.id)).map((t) => t.exeName).join(", ");
+          throw new Error(`本机缺少编译/ELF 工具链 (${miss})，请先在【工具链检测与配置】中指定本地工具链目录。`);
+        }
+        if (tc.configNeedsSync) {
+          const syncPatch = toolchainMgr.buildConfigPatchFromToolPaths(tc.effectiveMap);
+          if (Object.keys(syncPatch).length > 0) engine.saveConfig(syncPatch);
+        }
         if (params.activeBoard) {
           configMgr.applyPatch(engine.config.workspaceDir, params.car || engine.config.activeCar || "SENTRY", { activeBoard: params.activeBoard });
         }
-        const extraDirs = [engine.config.ninjaDir, path.dirname(engine.config.armGdbExe)].filter(Boolean);
-        const res = await configMgr.runCmakeBuild(engine.config.workspaceDir, engine.config.cmakeExe, (line) => {
+        const extraDirs = [
+          tc.effectiveMap.ninja ? path.dirname(tc.effectiveMap.ninja) : engine.config.ninjaDir,
+          tc.effectiveMap.armGcc ? path.dirname(tc.effectiveMap.armGcc) : path.dirname(engine.config.armGdbExe || ""),
+        ].filter(Boolean);
+        const res = await configMgr.runCmakeBuild(engine.config.workspaceDir, tc.effectiveMap.cmake || engine.config.cmakeExe, (line) => {
           writeDiskLog(`[build] ${line}`);
           broadcast("build_line", { line });
         }, extraDirs);
@@ -297,6 +349,15 @@ function createServer({ engine, onShutdownRequest = null }) {
       }
 
       case "flash.run": {
+        const tc = toolchainMgr.inspectToolchain(engine.config, { includeRegistryPath: true });
+        if (!tc.readyForFlash) {
+          const miss = tc.tools.filter((t) => tc.missingFlashIds.includes(t.id)).map((t) => t.exeName).join(", ");
+          throw new Error(`本机缺少烧录/解析工具 (${miss})，请先在【工具链检测与配置】中指定本地工具链目录。`);
+        }
+        if (tc.configNeedsSync) {
+          const syncPatch = toolchainMgr.buildConfigPatchFromToolPaths(tc.effectiveMap);
+          if (Object.keys(syncPatch).length > 0) engine.saveConfig(syncPatch);
+        }
         const res = await engine.flashAndReconnect({
           probe: params.probe || null,
           speedKhz: Number(params.speedKhz || 4000),
@@ -323,6 +384,12 @@ function createServer({ engine, onShutdownRequest = null }) {
 
       case "dm.calibCmd":
         return engine.sendDmCalibCmd(params.board, Number(params.cmd));
+
+      case "comm.dualTest":
+        return engine.testDualBoardComm({ timeoutMs: Number(params.timeoutMs || 1200) });
+
+      case "comm.pcTest":
+        return engine.testPcComm({ timeoutMs: Number(params.timeoutMs || 1500) });
 
       case "ram.write":
         return engine.writeParamRam(params.key, params.value);

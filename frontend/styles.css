@@ -167,6 +167,10 @@ code { font-family: var(--mono); background: #212530; padding: 1px 5px; border-r
   padding: 14px 16px; display: flex; flex-direction: column; gap: 11px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
+.chamfer-card.is-comm-fail {
+  border-color: rgba(255, 30, 56, 0.72);
+  box-shadow: 0 0 18px rgba(255, 30, 56, 0.16), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .card-title { font-weight: 700; font-size: 1.04rem; color: #f8fafc; letter-spacing: 0.2px; }
 .card-desc { color: var(--text-dim); font-size: 0.89rem; line-height: 1.55; }
@@ -414,6 +418,12 @@ canvas { width: 100%; background: var(--bg-well); border: 1px solid var(--border
 .modal-body { max-height: 55vh; overflow-y: auto; font-family: var(--mono); font-size: 0.86rem; background: var(--bg-well); padding: 10px; border: 1px solid var(--border); border-radius: 3px; }
 
 .settings-modal-box { width: 580px; max-width: 95vw; max-height: 88vh; overflow-y: auto; }
+.toolchain-modal-box { width: 880px; max-width: 96vw; max-height: 90vh; overflow-y: auto; }
+.toolchain-tbl td { text-align: left !important; vertical-align: middle; }
+.toolchain-tbl th { text-align: left !important; }
+.toolchain-path-cell { max-width: 320px; overflow-wrap: anywhere; white-space: normal; color: #cbd5e1; font-size: 0.82rem; }
+.toolchain-btn-ok { border-color: rgba(34, 197, 94, 0.55); color: #86efac; }
+.toolchain-btn-warn { border-color: rgba(245, 158, 11, 0.72); color: #fcd34d; background: rgba(214, 160, 75, 0.14); }
 .settings-stack { display: flex; flex-direction: column; gap: 12px; }
 .settings-group {
   background: var(--bg-well); border: 1px solid var(--border); border-radius: 4px;

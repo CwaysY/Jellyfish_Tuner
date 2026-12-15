@@ -87,7 +87,7 @@ namespace JellyfishLauncher
                 }
 
                 string url = null;
-                for (int i = 0; i < 80; i++)
+                for (int i = 0; i < 200; i++)
                 {
                     if (nodeProc.HasExited) break;
                     if (File.Exists(readyFile))

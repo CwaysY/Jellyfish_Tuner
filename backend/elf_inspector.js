@@ -49,6 +49,17 @@ const GIMBAL_EXPRS = [
   "friction_l",
   "friction_r",
   "loader",
+  "g_gimbal_comm_test_req",
+  "g_gimbal_comm_test_ack",
+  "g_gimbal_comm_test_ok",
+  "g_gimbal_dual_online",
+  "g_gimbal_comm_rx_cnt",
+  "g_pc_comm_test_req",
+  "g_pc_comm_test_ack",
+  "g_pc_comm_test_ok",
+  "g_pc_comm_online",
+  "g_pc_comm_rx_cnt",
+  "g_pc_comm_tx_cnt",
 ];
 
 const CHASSIS_EXPRS = [
@@ -107,6 +118,11 @@ const CHASSIS_EXPRS = [
   "Chassis_IMU_data",
   "hip[0]", "hip[1]", "hip[2]", "hip[3]",
   "driven[0]", "driven[1]", "driven[2]", "driven[3]",
+  "g_chassis_comm_test_req",
+  "g_chassis_comm_test_ack",
+  "g_chassis_comm_test_ok",
+  "g_chassis_dual_online",
+  "g_chassis_comm_rx_cnt",
 ];
 
 // Struct offsets resolved at runtime via DWARF (independent of struct alignment changes)
@@ -306,7 +322,7 @@ function inspectElf(elfPath, tools) {
   if (fs.existsSync(cacheFile)) {
     try {
       const cached = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
-      if (cached.sha256 === sha256 && cached.schema === 5) {
+      if (cached.sha256 === sha256 && cached.schema === 7) {
         return cached;
       }
     } catch { /* rebuild cache */ }
@@ -376,7 +392,7 @@ function inspectElf(elfPath, tools) {
   }
 
   const result = {
-    schema: 5,
+    schema: 7,
     elfPath,
     size: stat.size,
     mtimeMs: stat.mtimeMs,
