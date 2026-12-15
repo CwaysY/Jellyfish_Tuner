@@ -18,6 +18,8 @@ namespace JellyfishLauncher
     {
         private static string FindNodeExe()
         {
+            string bundled = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bin", "node", "node.exe");
+            if (File.Exists(bundled)) return bundled;
             string pf = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
             if (File.Exists(pf)) return pf;
             string pfx86 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs", "node.exe");

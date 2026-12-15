@@ -22,6 +22,7 @@
   git clone -b Host_Win --single-branch https://github.com/CwaysY/Jellyfish_Tuner.git D:\Jellyfish_Tuner
   ```
 - 双击`/Jellyfish_Tuner/Start_JellyfishTuner.bat` 即可自动初始化 `data/config.json` 并用本机 `.NET 4.x csc.exe` 编译 `JellyfishTuner.exe` 与 `bin/serial_bridge.exe` 后启动。
+- 已内置便携版 Node.js 运行时（`bin\node\node.exe`），新电脑无需单独安装 Node.js。
 - 已安装环境下，可在上位机【GitHub / 源码管理】页点击 **【⬇ 下拉 Host_Win 并自动重启上位机】**，后台将自动从 GitHub 主仓库 `git pull` 并在必要时重编 `.exe` 后重启上位机。
 - 欢迎提交PR。
 
