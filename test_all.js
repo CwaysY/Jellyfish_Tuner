@@ -293,6 +293,7 @@ async function main() {
   assert(typeof tcCtx.readyForObserve === "boolean" && typeof tcCtx.readyForBuild === "boolean", "toolchain.inspect must expose per-operation readiness");
   assert(Array.isArray(tcCtx.missingFlashIds) && tcCtx.missingFlashIds.every((id) => ["openocd", "armGdb", "armNm"].includes(id)), "flash only needs openocd + armGdb + armNm");
   assert(typeof tcCtx.buildChain === "string", "toolchain.inspect must report selected build chain");
+  assert(tcCtx.appRoot && path.isAbsolute(tcCtx.appRoot), "toolchain.inspect must expose appRoot for default scan directory");
   console.log("  OK per-operation toolchain readiness (observe/flash=openocd+armGdb+armNm; build=VS Code cube-cmake fallback cmake+ELF tools)");
   await ctx.dispose();
   console.log("  OK HTTP UI + RPC server smoke check");
@@ -594,13 +595,13 @@ async function main() {
 
     const emptyDir = path.join(tcTmp, "empty_folder");
     fs.mkdirSync(emptyDir, { recursive: true });
-    const emptyScan = tm.scanDirectoryForToolchain(emptyDir);
+    const emptyScan = await tm.scanDirectoryForToolchain(emptyDir);
     assert.strictEqual(emptyScan.isEmptyDir, true);
     assert.strictEqual(emptyScan.foundCount, 0);
-    const blankScan = tm.scanDirectoryForToolchain("   ");
+    const blankScan = await tm.scanDirectoryForToolchain("   ");
     assert.strictEqual(blankScan.isEmptyDir, true);
 
-    const scanRes = tm.scanDirectoryForToolchain(tcTmp);
+    const scanRes = await tm.scanDirectoryForToolchain(tcTmp);
     assert.strictEqual(scanRes.foundCount, 7, `Expected all 7 toolchain binaries found, got ${scanRes.foundCount}`);
     assert.strictEqual(scanRes.found.ninja, path.join(ninjaBin, "ninja.exe"));
     assert.strictEqual(scanRes.found.openocd, path.join(ocdBin, "openocd.exe"));

@@ -3666,6 +3666,8 @@ function renderToolchainButton() {
 function renderToolchainModal() {
   const tc = toolchainState.inspected;
   if (!tc) return;
+  const scanDirInput = $("inpToolchainScanDir");
+  if (scanDirInput && !scanDirInput.value.trim() && tc.appRoot) scanDirInput.value = tc.appRoot;
   const mode = toolchainState.pendingMode || "all";
   const missingReq = getMissingToolsForMode(tc, mode);
   const observeMissing = getMissingToolsForMode(tc, "observe");
@@ -3857,7 +3859,8 @@ function closeToolchainModal({ clearPending = true } = {}) {
 }
 
 async function scanSelectedToolchainDir(dir) {
-  const cleanDir = String(dir || "").trim();
+  const fallbackDir = toolchainState.inspected?.appRoot || "";
+  const cleanDir = String(dir || "").trim() || fallbackDir;
   if (!cleanDir) {
     const msg = tl("路径为空，请先选择或输入非空工具链文件夹（未执行查找）。", "Folder path is empty; select a non-empty folder first.");
     toolchainState.bannerOverride = { level: "warn", text: `⚠ ${msg}` };
@@ -3868,7 +3871,7 @@ async function scanSelectedToolchainDir(dir) {
   }
   $("inpToolchainScanDir").value = cleanDir;
   const res = await rpc("toolchain.scan", { dir: cleanDir, existing: toolchainState.overridePaths });
-  if (res.scan.isEmptyDir) {
+  if (res.scan.isEmptyDir && !res.scan.timedOut && !res.scan.truncated) {
     const warnMsg = tl(
       `所选文件夹为空（${res.scan.rootDir} 内没有任何文件），已跳过查找。`,
       `Selected folder is empty (${res.scan.rootDir}); scan skipped.`
@@ -3885,10 +3888,23 @@ async function scanSelectedToolchainDir(dir) {
     if (v) toolchainState.overridePaths[k] = v;
   }
   toolchainState.inspected = res.inspected;
-  toolchainState.scanNote = tl(
-    `已扫描 ${res.scan.rootDir}（遍历 ${res.scan.visitedDirs} 个目录），本次识别到 ${res.scan.foundCount} 项工具。`,
-    `Scanned ${res.scan.rootDir} (${res.scan.visitedDirs} folders); detected ${res.scan.foundCount} tool(s).`
-  );
+  const scan = res.scan || {};
+  if (scan.timedOut) {
+    toolchainState.scanNote = tl(
+      `扫描超时（已遍历 ${scan.visitedDirs} 个目录 / ${scan.elapsedMs || "?"} ms），已自动停止；请改选更具体的工具链目录。`,
+      `Scan timed out (${scan.visitedDirs} folders / ${scan.elapsedMs || "?"} ms) and stopped; pick a more specific toolchain folder.`
+    );
+  } else if (scan.truncated) {
+    toolchainState.scanNote = tl(
+      `已扫描 ${scan.rootDir}（遍历 ${scan.visitedDirs} 个目录，达到上限后停止），本次识别到 ${scan.foundCount} 项工具。`,
+      `Scanned ${scan.rootDir} (${scan.visitedDirs} folders, stopped at limit); detected ${scan.foundCount} tool(s).`
+    );
+  } else {
+    toolchainState.scanNote = tl(
+      `已扫描 ${scan.rootDir}（遍历 ${scan.visitedDirs} 个目录），本次识别到 ${scan.foundCount} 项工具。`,
+      `Scanned ${scan.rootDir} (${scan.visitedDirs} folders); detected ${scan.foundCount} tool(s).`
+    );
+  }
   renderToolchainButton();
   renderToolchainModal();
   return res;

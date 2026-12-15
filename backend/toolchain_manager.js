@@ -6,6 +6,8 @@ const fs = require("fs");
 const path = require("path");
 const { execFile, execFileSync } = require("child_process");
 
+const APP_ROOT_DIR = path.resolve(__dirname, "..");
+
 const TOOL_SPECS = [
   {
     id: "cmake",
@@ -89,11 +91,25 @@ const TOOL_SPECS = [
 const IGNORED_SCAN_DIRS = new Set([
   "node_modules",
   ".git",
+  ".hg",
+  ".svn",
   "backups",
+  "logs",
+  "exports",
   "__pycache__",
+  ".cache",
+  ".gradle",
+  ".vscode",
+  ".idea",
   "$recycle.bin",
   "system volume information",
   "windows",
+  "winsxs",
+  "system32",
+  "syswow64",
+  "program files",
+  "program files (x86)",
+  "programdata",
   "appdata",
   "edge_profile",
   "elf_cache",
@@ -234,110 +250,138 @@ function scoreToolCandidate(toolId, fullPath, allByDir) {
 }
 
 // Fast bounded recursive directory scanner for local toolchain archives/folders.
-function scanDirectoryForToolchain(rootDir, { maxDepth = 5, maxDirs = 3000 } = {}) {
-  const cleanRoot = String(rootDir || "").trim().replace(/^"+|"+$/g, "");
-  if (!cleanRoot) {
-    return {
-      rootDir: "",
-      visitedDirs: 0,
-      visitedFiles: 0,
-      truncated: false,
-      isEmptyDir: true,
-      found: Object.fromEntries(TOOL_SPECS.map((t) => [t.id, ""])),
-      foundCount: 0,
-    };
-  }
-  if (!fs.existsSync(cleanRoot)) {
-    throw new Error(`目录不存在: ${cleanRoot}`);
-  }
-  const st = fs.statSync(cleanRoot);
-  if (!st.isDirectory()) {
-    throw new Error(`请选择文件夹而非文件: ${cleanRoot}`);
-  }
-
-  let rootEntries;
-  try {
-    rootEntries = fs.readdirSync(cleanRoot, { withFileTypes: true });
-  } catch (err) {
-    throw new Error(`无法读取目录 (${cleanRoot}): ${err.message}`);
-  }
-  if (rootEntries.length === 0) {
-    return {
-      rootDir: path.resolve(cleanRoot),
-      visitedDirs: 1,
-      visitedFiles: 0,
-      truncated: false,
-      isEmptyDir: true,
-      found: Object.fromEntries(TOOL_SPECS.map((t) => [t.id, ""])),
-      foundCount: 0,
-    };
-  }
-
-  const targetNames = new Map(TOOL_SPECS.map((t) => [t.exeName.toLowerCase(), t.id]));
-  const candidatesByTool = new Map(TOOL_SPECS.map((t) => [t.id, []]));
-  const exeSetByDir = new Map();
-
-  let visitedDirs = 0;
-  let visitedFiles = 0;
-  let truncated = false;
-  const queue = [{ dir: path.resolve(cleanRoot), depth: 0 }];
-
-  while (queue.length > 0) {
-    const { dir, depth } = queue.shift();
-    if (visitedDirs >= maxDirs) {
-      truncated = true;
-      break;
-    }
-    visitedDirs++;
-
-    let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    const dirLower = dir.toLowerCase();
-    for (const ent of entries) {
-      const nameLower = ent.name.toLowerCase();
-      if (ent.isFile()) {
-        visitedFiles++;
-        if (targetNames.has(nameLower)) {
-          const full = path.join(dir, ent.name);
-          const tId = targetNames.get(nameLower);
-          candidatesByTool.get(tId).push(full);
-          if (!exeSetByDir.has(dirLower)) exeSetByDir.set(dirLower, new Set());
-          exeSetByDir.get(dirLower).add(nameLower);
-        }
-      } else if (ent.isDirectory() && depth < maxDepth) {
-        if (IGNORED_SCAN_DIRS.has(nameLower)) continue;
-        // Skip heavy firmware build/CMake object trees during scans
-        if (nameLower === "cmakefiles" || nameLower === "release" || nameLower === "debug") continue;
-        queue.push({ dir: path.join(dir, ent.name), depth: depth + 1 });
-      }
-    }
-  }
-
-  const found = {};
-  for (const spec of TOOL_SPECS) {
-    const cands = candidatesByTool.get(spec.id) || [];
-    if (!cands.length) {
-      found[spec.id] = "";
-      continue;
-    }
-    cands.sort((a, b) => scoreToolCandidate(spec.id, b, exeSetByDir) - scoreToolCandidate(spec.id, a, exeSetByDir));
-    found[spec.id] = cands[0];
-  }
-
+// Async + hard time budget so a huge folder / stalled network share can never freeze the whole backend.
+function emptyToolScan(rootDir = "", extra = {}) {
   return {
-    rootDir: path.resolve(cleanRoot),
-    visitedDirs,
-    visitedFiles,
-    truncated,
-    isEmptyDir: visitedFiles === 0,
-    found,
-    foundCount: Object.values(found).filter(Boolean).length,
+    rootDir,
+    visitedDirs: 0,
+    visitedFiles: 0,
+    truncated: false,
+    timedOut: false,
+    elapsedMs: 0,
+    isEmptyDir: true,
+    found: Object.fromEntries(TOOL_SPECS.map((t) => [t.id, ""])),
+    foundCount: 0,
+    ...extra,
   };
+}
+
+async function scanDirectoryForToolchain(rootDir, { maxDepth = 5, maxDirs = 3000, maxMs = 10000 } = {}) {
+  const startedAt = Date.now();
+  const cleanRoot = String(rootDir || "").trim().replace(/^"+|"+$/g, "");
+  if (!cleanRoot) return emptyToolScan();
+  const resolvedRoot = path.resolve(cleanRoot);
+
+  const work = (async () => {
+    let st;
+    try {
+      st = await fs.promises.stat(cleanRoot);
+    } catch (err) {
+      if (err && err.code === "ENOENT") throw new Error(`目录不存在: ${cleanRoot}`);
+      throw new Error(`无法访问目录 (${cleanRoot}): ${err.message}`);
+    }
+    if (!st.isDirectory()) throw new Error(`请选择文件夹而非文件: ${cleanRoot}`);
+
+    let rootEntries;
+    try {
+      rootEntries = await fs.promises.readdir(cleanRoot, { withFileTypes: true });
+    } catch (err) {
+      throw new Error(`无法读取目录 (${cleanRoot}): ${err.message}`);
+    }
+    if (rootEntries.length === 0) {
+      return emptyToolScan(resolvedRoot, { visitedDirs: 1, elapsedMs: Date.now() - startedAt });
+    }
+
+    const targetNames = new Map(TOOL_SPECS.map((t) => [t.exeName.toLowerCase(), t.id]));
+    const candidatesByTool = new Map(TOOL_SPECS.map((t) => [t.id, []]));
+    const exeSetByDir = new Map();
+    let visitedDirs = 0;
+    let visitedFiles = 0;
+    let truncated = false;
+    let timedOut = false;
+    let entryCounter = 0;
+    const deadline = startedAt + maxMs;
+    const queue = [{ dir: resolvedRoot, depth: 0 }];
+
+    while (queue.length > 0) {
+      if (Date.now() > deadline) { truncated = true; timedOut = true; break; }
+      if (visitedDirs >= maxDirs) { truncated = true; break; }
+      const { dir, depth } = queue.shift();
+      visitedDirs++;
+      let entries;
+      try {
+        entries = await fs.promises.readdir(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      const dirLower = dir.toLowerCase();
+      for (const ent of entries) {
+        entryCounter++;
+        if ((entryCounter & 127) === 0 && Date.now() > deadline) { truncated = true; timedOut = true; break; }
+        if (ent.isSymbolicLink()) continue;
+        const nameLower = ent.name.toLowerCase();
+        if (ent.isFile()) {
+          visitedFiles++;
+          if (targetNames.has(nameLower)) {
+            const full = path.join(dir, ent.name);
+            const tId = targetNames.get(nameLower);
+            candidatesByTool.get(tId).push(full);
+            if (!exeSetByDir.has(dirLower)) exeSetByDir.set(dirLower, new Set());
+            exeSetByDir.get(dirLower).add(nameLower);
+          }
+        } else if (ent.isDirectory() && depth < maxDepth) {
+          if (IGNORED_SCAN_DIRS.has(nameLower)) continue;
+          if (nameLower === "cmakefiles" || nameLower === "release" || nameLower === "debug") continue;
+          queue.push({ dir: path.join(dir, ent.name), depth: depth + 1 });
+        }
+      }
+      if (timedOut) break;
+    }
+
+    const found = {};
+    for (const spec of TOOL_SPECS) {
+      const cands = candidatesByTool.get(spec.id) || [];
+      if (!cands.length) {
+        found[spec.id] = "";
+        continue;
+      }
+      cands.sort((a, b) => scoreToolCandidate(spec.id, b, exeSetByDir) - scoreToolCandidate(spec.id, a, exeSetByDir));
+      found[spec.id] = cands[0];
+    }
+
+    return {
+      rootDir: resolvedRoot,
+      visitedDirs,
+      visitedFiles,
+      truncated,
+      timedOut,
+      elapsedMs: Date.now() - startedAt,
+      isEmptyDir: visitedFiles === 0,
+      found,
+      foundCount: Object.values(found).filter(Boolean).length,
+    };
+  })();
+
+  // Hard guard: even a stalled network share / blocked readdir cannot keep the RPC pending forever.
+  const hardTimeoutMs = Math.max(1000, maxMs) + 2000;
+  let timer = null;
+  const hardTimeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      resolve(emptyToolScan(resolvedRoot, {
+        truncated: true,
+        timedOut: true,
+        isEmptyDir: false,
+        elapsedMs: Date.now() - startedAt,
+        aborted: true,
+      }));
+    }, hardTimeoutMs);
+    if (timer.unref) timer.unref();
+  });
+  try {
+    return await Promise.race([work, hardTimeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function getConfiguredExeForTool(config, spec) {
@@ -508,91 +552,49 @@ function pickFolderDialog(initialDir = "") {
     activePickerChild = null;
   }
 
-  const validInit = initialDir && fs.existsSync(initialDir) ? path.resolve(initialDir) : "";
+  let validInit = initialDir && fs.existsSync(initialDir) ? path.resolve(initialDir) : "";
+  if (!validInit && fs.existsSync(APP_ROOT_DIR)) validInit = APP_ROOT_DIR;
   const b64Init = Buffer.from(validInit, "utf8").toString("base64");
   const psScript = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 $cs = @'
 using System;
-using System.Runtime.InteropServices;
+using System.Drawing;
+using System.Windows.Forms;
 
 public static class FolderPickerHost {
-  [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
-  private class FileOpenDialogRCW {}
-
-  [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  private interface IFileDialog {
-    [PreserveSig] int Show(IntPtr parent);
-    void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);
-    void SetFileTypeIndex(uint iFileType);
-    void GetFileTypeIndex(out uint piFileType);
-    void Advise(IntPtr pfde, out uint pdwCookie);
-    void Unadvise(uint dwCookie);
-    void SetOptions(uint fos);
-    void GetOptions(out uint pfos);
-    void SetDefaultFolder([MarshalAs(UnmanagedType.Interface)] IShellItem psi);
-    void SetFolder([MarshalAs(UnmanagedType.Interface)] IShellItem psi);
-    void GetFolder([MarshalAs(UnmanagedType.Interface)] out IShellItem ppsi);
-    void GetCurrentSelection([MarshalAs(UnmanagedType.Interface)] out IShellItem ppsi);
-    void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
-    void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);
-    void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
-    void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);
-    void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
-    void GetResult([MarshalAs(UnmanagedType.Interface)] out IShellItem ppsi);
-  }
-
-  [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  private interface IShellItem {
-    void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
-    void GetParent(out IShellItem ppsi);
-    void GetDisplayName(uint sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);
-  }
-
-  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
-  private static extern int SHCreateItemFromParsingName(string pszPath, IntPtr pbc, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItem ppv);
-
-  [DllImport("user32.dll")]
-  private static extern IntPtr GetForegroundWindow();
-
-  public static string Pick(IntPtr ownerHwnd, string initialDir, string title) {
-    var dlg = (IFileDialog)new FileOpenDialogRCW();
-    try {
-      uint opts;
-      dlg.GetOptions(out opts);
-      dlg.SetOptions(opts | 0x20u | 0x40u | 0x800u);
-      if (!string.IsNullOrEmpty(title)) dlg.SetTitle(title);
-      if (!string.IsNullOrEmpty(initialDir)) {
-        Guid shellGuid = typeof(IShellItem).GUID;
-        IShellItem initItem;
-        if (SHCreateItemFromParsingName(initialDir, IntPtr.Zero, ref shellGuid, out initItem) == 0 && initItem != null) {
-          dlg.SetFolder(initItem);
-          Marshal.ReleaseComObject(initItem);
+  public static string Pick(string initialDir, string title) {
+    using (var owner = new Form()) {
+      owner.TopMost = true;
+      owner.ShowInTaskbar = false;
+      owner.StartPosition = FormStartPosition.Manual;
+      var wa = Screen.PrimaryScreen.WorkingArea;
+      owner.Location = new Point(wa.Left + wa.Width / 2, wa.Top + wa.Height / 2);
+      owner.Size = new Size(1, 1);
+      owner.Opacity = 0.01;
+      owner.FormBorderStyle = FormBorderStyle.None;
+      owner.Show();
+      owner.Activate();
+      owner.BringToFront();
+      try {
+        using (var dlg = new FolderBrowserDialog()) {
+          dlg.Description = title ?? "";
+          dlg.ShowNewFolderButton = true;
+          if (!string.IsNullOrEmpty(initialDir) && System.IO.Directory.Exists(initialDir)) dlg.SelectedPath = initialDir;
+          var dr = dlg.ShowDialog(owner);
+          return dr == DialogResult.OK ? dlg.SelectedPath : "";
         }
+      } finally {
+        owner.Close();
       }
-      if (ownerHwnd == IntPtr.Zero) ownerHwnd = GetForegroundWindow();
-      int hr = dlg.Show(ownerHwnd);
-      if (hr == 0) {
-        IShellItem item;
-        dlg.GetResult(out item);
-        if (item != null) {
-          string p;
-          item.GetDisplayName(0x80058000u, out p);
-          Marshal.ReleaseComObject(item);
-          return p ?? "";
-        }
-      }
-      return "";
-    } finally {
-      Marshal.FinalReleaseComObject(dlg);
     }
   }
 }
 '@
-Add-Type -TypeDefinition $cs
+Add-Type -TypeDefinition $cs -ReferencedAssemblies System.Windows.Forms,System.Drawing
 $initStr = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64Init}'))
-$edge = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -match 'JELLYFISH' } | Select-Object -First 1
-$hwnd = if ($edge) { $edge.MainWindowHandle } else { [IntPtr]::Zero }
-$picked = [FolderPickerHost]::Pick($hwnd, $initStr, 'Select Local Toolchain Folder')
+$picked = [FolderPickerHost]::Pick($initStr, '选择工具链文件夹 - Jellyfish Tuner')
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 if ([string]::IsNullOrWhiteSpace($picked)) {
   Write-Output (@{ canceled = $true; path = '' } | ConvertTo-Json -Compress)
@@ -600,6 +602,7 @@ if ([string]::IsNullOrWhiteSpace($picked)) {
   Write-Output (@{ canceled = $false; path = $picked } | ConvertTo-Json -Compress)
 }
 `;
+
 
   return new Promise((resolve, reject) => {
     const encoded = Buffer.from(psScript, "utf16le").toString("base64");

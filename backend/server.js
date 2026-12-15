@@ -52,6 +52,7 @@ function parseCliArgs() {
 
 function inspectToolchainWithContext(config, opts = {}) {
   const insp = toolchainMgr.inspectToolchain(config, opts);
+  insp.appRoot = ROOT_DIR;
   const vsTools = configMgr.findVsCodeBuildTools();
   const byId = new Map((insp.tools || []).map((t) => [t.id, t]));
   const found = (id) => Boolean(byId.get(id) && byId.get(id).found);
@@ -276,10 +277,12 @@ function createServer({ engine, onShutdownRequest = null }) {
         return inspectToolchainWithContext(engine.config, { includeRegistryPath: params.includeRegistryPath !== false });
 
       case "toolchain.browseFolder":
-        return toolchainMgr.pickFolderDialog(params.initialDir || "");
+        return toolchainMgr.pickFolderDialog(params.initialDir || ROOT_DIR);
 
       case "toolchain.scan": {
-        const scan = toolchainMgr.scanDirectoryForToolchain(params.dir);
+        const scanDir = String(params.dir || "").trim() || ROOT_DIR;
+        const maxMs = Math.max(2000, Math.min(30000, Number(params.maxMs) || 10000));
+        const scan = await toolchainMgr.scanDirectoryForToolchain(scanDir, { maxMs });
         const mergedOverrides = { ...(params.existing || {}) };
         for (const [k, v] of Object.entries(scan.found)) {
           if (v) mergedOverrides[k] = v;
