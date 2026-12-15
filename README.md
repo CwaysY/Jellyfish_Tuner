@@ -112,13 +112,16 @@
 
 仓库已包含 [`.github/CODEOWNERS`](.github/CODEOWNERS)，将所有文件的所有者设为 `@CwaysY`。要真正做到“其他人不能直接 push，必须经仓库所有者同意”，还需要在 GitHub 网页上设置一次分支保护（仓库文件无法代办这一步）：
 
-1. 以仓库所有者身份打开 GitHub 仓库 → **Settings → Branches**（新版界面也可在 **Settings → Rules → Rulesets**）→ 为 `Host_Win` 添加保护规则（Branch protection rule / Ruleset）；
-2. 勾选 **Require a pull request before merging**：
-   - **Required approvals** 设为 `1`；
-   - 勾选 **Dismiss stale pull request approvals when new commits are pushed**；
-   - 勾选 **Require review from Code Owners**（启用上面的 `CODEOWNERS`，必须由 `@CwaysY` 审核通过）；
-3. 建议同时勾选 **Require conversation resolution before merging**，并禁止 force push / 删除分支；勾选 **Do not allow bypassing the above settings** 可防止管理员意外绕过；
-4. Save 保存。
+1. 以仓库所有者身份打开 GitHub 仓库 → **Settings → Rules → Rulesets → New branch ruleset**；
+2. **Rule name** 填例如 `protect-host-win`，**Enforcement status** 选择 **Active**；
+3. **Target branches** 点击 Add target → Include by pattern → 填写 `Host_Win`（或添加默认分支）；
+4. **Rules** 建议勾选：
+   - **Restrict deletions**（禁止删除分支）、**Block force pushes**（禁止强推）；
+   - **Require a pull request before merging**，**Required approvals** = `1`；
+   - 勾选 **Dismiss stale pull request approvals when new commits are pushed**、**Require review from Code Owners**（必须由 `@CwaysY` 审核）、**Require conversation resolution before merging**；
+   - **Restrict updates**、**Require linear history**、Automated verification、Security & Quality、Require signed commits 均可不勾选；
+5. **Bypass list**：点击 Add bypass → Roles → 添加 **Repository admin**（或 Users → `CwaysY`）。这一步很重要：这样只有仓库管理员/你自己可以继续直接推送或合并；其他人不能直接 push `Host_Win`，也无法绕过审核。如果你把 Bypass list 留空，那么连你自己也必须通过 PR 且需要别人审批，无法自己推送；
+6. 点击 **Create** 保存；注意不要给其他 Write 协作者加入 Bypass list。
 
 协作者权限建议：
 
@@ -135,7 +138,7 @@
   ```
   然后在 GitHub 创建 Pull Request 到 `Host_Win`，等待 `@CwaysY` 审核合并。
 
-> 注意：ZIP 下载的用户本来就没有仓库写权限；他们如需贡献只能通过 Fork + PR。分支保护开启后，任何人都不能直接 push `Host_Win`。
+> 注意：ZIP 下载的用户本来就没有仓库写权限；他们如需贡献只能通过 Fork + PR。规则开启后，不在 Bypass list 中的其他用户都无法直接 push `Host_Win`，必须通过 PR 并得到你的审核；只有仓库管理员（你）保留直接维护权限。
 
 ## License
 本项目采用 [MIT License](https://github.com/CwaysY/Jellyfish_Tuner/blob/Host_Win/LICENSE) 开源（固件仓库中的第三方库按其各自许可证执行）。
