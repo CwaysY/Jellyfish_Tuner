@@ -25,7 +25,7 @@ const KNOWN_PROBE_VID_PIDS = new Set([
   "1FC9:0090", "1FC9:0143",
   "2E3C:0001", "0C45:0001", "0416:0001",
 ]);
-const PROBE_NAME_RE = /CMSIS[- _]?DAP|DAP[- ]?Link|DAPLink|ST[- ]?Link|J[- ]?Link|WCH[- ]?Link|Horco|ATK|HS[- ]?V3|Debug[- ]?Probe|SWD|JTAG|OpenOCD|Black[- ]?Magic|XDS110|FT2232|FT232H|调试器|仿真器|下载器/i;
+const PROBE_NAME_RE = /CMSIS[- _]?DAP|DAP[- ]?Link|DAPLink|ST[- ]?Link|J[- ]?Link|WCH[- ]?Link|Horco|Debug[- ]?Probe|SWD|JTAG|OpenOCD|Black[- ]?Magic|XDS110|FT2232|FT232H|调试器|仿真器|下载器/i;
 const HID_CLASS_GUID = "745A17A0-74D3-11D0-B6FE-00A0C90F57DA";
 const USB_CLASS_GUID = "36FC9E60-C465-11CF-8056-444553540000";
 const AUDIO_CLASS_GUID = "4D36E96C-E325-11CE-BFC1-08002BE10318";
@@ -228,7 +228,7 @@ function classifyProbes(rawDevices) {
     const displayName = name && !genericName ? name : (product || `${friendlyProbeLabel(item.vid, item.pid, g.family)} (${item.vid}:${item.pid})`);
     let score = 0;
     if (/CMSIS[- _]?DAP|DAP[- ]?Link|DAPLink/i.test(hay)) score += 60;
-    if (/Horco|ST[- ]?Link|J[- ]?Link|WCH[- ]?Link|ATK|Debug[- ]?Probe|CMSIS/i.test(hay)) score += 25;
+    if (/Horco|ST[- ]?Link|J[- ]?Link|WCH[- ]?Link|Debug[- ]?Probe|CMSIS/i.test(hay)) score += 25;
     if (/v2|WinUSB/i.test(`${name} ${product}`) || classGuid === WINUSB_CLASS_GUID) score += 30;
     if (/WinUSB|libusbK|libusb0/i.test(service) || /WinUsb/i.test(manufacturer)) score += 20;
     if (classGuid === HID_CLASS_GUID) score += 12;

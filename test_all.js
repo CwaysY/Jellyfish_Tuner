@@ -389,6 +389,47 @@ async function main() {
   assert.strictEqual(atk[0].name, "ATK-HS-V3-CMSIS-DAP");
   assert.strictEqual(atk[0].serialHint, "ATK_20190528");
 
+  const PORTS_GUID = "{4d36e978-e325-11ce-bfc1-08002be10318}";
+  const HID_GUID = "{745a17a0-74d3-11d0-b6fe-00a0c90f57da}";
+  const WINUSB_GUID = "{88bae032-5a81-49f0-bc3d-a4ff138216d6}";
+  const USB_GUID = "{36fc9e60-c465-11cf-8056-444553540000}";
+  const STORAGE_GUID = "{4d36e967-e325-11ce-bfc1-08002be10318}";
+  const commonProbeCases = [
+    {
+      label: "ST-Link V3",
+      family: "stlink",
+      name: "STLINK-V3",
+      rows: [
+        { name: "USB Composite Device", pnpId: "USB\\VID_0483&PID_374F\\003A0024484E500B20313332", service: "usbccgp", classGuid: USB_GUID, manufacturer: "(Standard USB Host Controller)", busReportedDesc: "STLINK-V3" },
+        { name: "STMicroelectronics STLink Virtual COM Port (COM12)", pnpId: "USB\\VID_0483&PID_374F&MI_00\\6&ABCD&0&0000", service: "usbser", classGuid: PORTS_GUID, manufacturer: "Microsoft", busReportedDesc: "STLINK-V3" },
+        { name: "USB 输入设备", pnpId: "USB\\VID_0483&PID_374F&MI_01\\6&ABCD&0&0001", service: "HidUsb", classGuid: HID_GUID, manufacturer: "(标准系统设备)", busReportedDesc: "STLINK-V3" },
+      ],
+    },
+    {
+      label: "J-Link composite",
+      family: "jlink",
+      rows: [
+        { name: "USB Composite Device", pnpId: "USB\\VID_1366&PID_0101\\000775032169", service: "usbccgp", classGuid: USB_GUID, manufacturer: "SEGGER", busReportedDesc: "J-Link" },
+        { name: "J-Link driver", pnpId: "USB\\VID_1366&PID_0101&MI_00\\6&ABCD&0&0000", service: "WinUSB", classGuid: WINUSB_GUID, manufacturer: "SEGGER", busReportedDesc: "J-Link" },
+        { name: "J-Link", pnpId: "USB\\VID_1366&PID_0101&MI_01\\6&ABCD&0&0001", service: "USBSTOR", classGuid: STORAGE_GUID, manufacturer: "SEGGER", busReportedDesc: "J-Link" },
+      ],
+    },
+    {
+      label: "unknown WinUSB debugger",
+      family: "cmsis-dap",
+      name: "BrandX Debug Probe",
+      rows: [
+        { name: "USB 设备", pnpId: "USB\\VID_1234&PID_5678\\SN123", service: "WINUSB", classGuid: WINUSB_GUID, manufacturer: "BrandX", busReportedDesc: "BrandX Debug Probe" },
+      ],
+    },
+  ];
+  for (const c of commonProbeCases) {
+    const parsed = oc.classifyProbes(c.rows);
+    assert.strictEqual(parsed.length, 1, `Expected 1 probe for ${c.label}, got ${JSON.stringify(parsed.map((p) => p.name))}`);
+    assert.strictEqual(parsed[0].family, c.family, `${c.label} family mismatch: ${parsed[0].family}`);
+    if (c.name) assert.strictEqual(parsed[0].name, c.name, `${c.label} name mismatch: ${parsed[0].name}`);
+  }
+
   const liveScan = oc.scanProbes();
   assert(Array.isArray(liveScan.probes), "scanProbes().probes must be an array");
   assert(/serial_bridge|powershell/.test(liveScan.source), `Unexpected probe scan source: ${liveScan.source}`);
