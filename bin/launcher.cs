@@ -253,7 +253,7 @@ namespace JellyfishLauncher
                     }
                     catch { }
 
-                    if (!nodeProc.WaitForExit(1500))
+                    if (!nodeProc.WaitForExit(5000))
                     {
                         try { nodeProc.Kill(); } catch { }
                     }

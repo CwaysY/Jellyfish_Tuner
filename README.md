@@ -34,6 +34,7 @@
    - 如果提示找不到 ELF：确认顶部选择的板型与仓库中 `data\firmware` 下的 ELF 对应，并确认下载的是最新 `Host_Win` 分支。
 4. 连接成功后即可在仪表盘、曲线、电机状态、参数页面实时查看数据；按空格键可触发软件急停。
 5. 若提示探针未检测到：点击探针选择框旁的刷新按钮；CMSIS-DAP v2 调试器在部分新电脑上需要先用 Zadig 安装一次 **WinUSB** 驱动（CMSIS-DAP v1 HID 模式免驱）。
+6. 探针识别不写死 VID/PID：会读取 Windows 上报的产品名和接口类型（如 `ATK-HS-V3-CMSIS-DAP`、`CMSIS-DAP`、`DAPLink`、`ST-Link`、`J-Link`、`WCH-Link` 及 WinUSB/HID 调试接口），不同品牌的调试器应能自动出现在探针列表中；未知品牌按 CMSIS-DAP 处理。
 
 > 观测只需要“调试器 + OpenOCD + 与板内固件匹配的 ELF/解析缓存”，不需要 `workspaceDir` 固件源码，也不需要编译工具链。
 
@@ -87,7 +88,7 @@
   ```
 - 已安装环境下，可在上位机【GitHub / 源码管理】页登录 GitHub 后点击 **⬇ 下拉 Host_Win 并自动重启上位机**：后台会自动 `git pull`，清理旧启动器/旧 Edge 窗口，必要时重编 `JellyfishTuner.exe` 与 `bin\serial_bridge.exe`，然后重新启动；过程记录在 `logs\update.log`。更新前若上位机目录有未提交修改，可勾选“更新前自动 Stash”。
 - **在线检查/下拉更新仅适用于 `git clone` 部署的目录（目录内必须有 `.git`）**。通过 GitHub 页面 **Code → Download ZIP** 解压得到的目录不是 Git 仓库，点击检查/下拉更新会提示“当前上位机目录是 ZIP 解压版本（没有 .git 目录）”；ZIP 用户请直接重新下载最新 ZIP 覆盖替换（保留 `data\config.json`、`data\edge_profile` 等本机文件），或改用上面的 `git clone` 方式重新部署。
-- 上位机当前版本号显示在左下角 **“上位机版本”**（格式如 `v0.4.3`）；如果当前目录可用 Git 检查更新，版本号后会追加“最新”或“有更新 ↓N”。
+- 上位机当前版本号显示在左下角 **“上位机版本”**（格式如 `v0.4.6`）；如果当前目录可用 Git 检查更新，版本号后会追加“最新”或“有更新 ↓N”。
 - 主要文件：
   - `JellyfishTuner.exe`：窗口启动器（本地由 `bin\launcher.cs` 编译）；
   - `bin\node\node.exe`：内置便携版 Node.js 运行时；
@@ -105,6 +106,7 @@
 - **为什么任务管理器里有 Edge / 怎么不是普通浏览器标签页**：界面是网页前端，启动器使用 Windows 自带的 Edge 以 `--app=` 模式渲染成独立桌面窗口（没有标签栏和地址栏，使用独立的 `data\edge_profile` 配置目录）。v0.4.1 起启动参数已加入 `--disable-sync` 等隔离选项，避免出现 Edge 同步/登录提示。
 - **选择目录扫描不到工具**：确认目录中存在上表中的 exe 文件；`backend` 目录只有 JS 后端源码，本来就没有工具链文件。内置 OpenOCD 会直接显示为“内置组件”，不需要扫描。
 - **没有工具链还能连接 SWD 吗**：只观测时可以。OpenOCD 和两板 ELF 缓存已经内置，缺少编译工具链不影响连接；要编译固件才需要 VS Code STM32Cube 扩展和 ARM 解析工具。
+- **断开 SWD 后 OpenOCD 还会留在后台吗**：不会。点击断开或自动断线时，后台会结束本程序启动的 `openocd.exe`（必要时强制结束），释放调试器；它不会主动结束 EmberProbe / Ozone 等其他工具启动的 OpenOCD。如果检测到其他 OpenOCD 进程，连接时会提示，可使用“清理残留 OpenOCD”手动清理。
 - **检查更新提示“尚未初始化”是什么意思**：说明当前上位机目录不是 Git 仓库（通常是 ZIP 解压的）；在线更新按钮无法使用，请重新下载最新 ZIP 或改用 `git clone` 部署，具体见第五节。
 - **调参写回源码**：页面中的参数修改会写入固件源码并自动备份（`backups\`），需要重新编译并烧录后才在板子上生效。
 

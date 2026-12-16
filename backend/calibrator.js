@@ -6,7 +6,7 @@ const fs = require("fs");
 const path = require("path");
 const { execFile } = require("child_process");
 const { inspectElf, decodeFwIdentity } = require("./elf_inspector");
-const { OpenOcdSession, scanProbes, listOpenOcdProcesses, killAllOpenOcd } = require("./openocd_client");
+const { OpenOcdSession, scanProbes, listOpenOcdProcesses, killOwnedOpenOcd } = require("./openocd_client");
 const configMgr = require("./config_manager");
 const toolchainMgr = require("./toolchain_manager");
 
@@ -556,6 +556,7 @@ class TunerEngine extends EventEmitter {
     this.session.onDisconnect = (err) => {
       const wasConn = this.connected;
       this.connected = false;
+      killOwnedOpenOcd();
       this.stopPolling();
       this._clearRuntimeState();
       this.disconnectReason = err.message || "OpenOCD 意外断开";
@@ -867,9 +868,7 @@ class TunerEngine extends EventEmitter {
     this.refreshHardwareInventory();
     const procs = this.cachedOpenOcdProcs;
     if (procs.length > 0) {
-      this._log(`检测到残留 openocd 进程 (${procs.map((p) => p.Id).join(",")})，自动清理中...`, "warn");
-      killAllOpenOcd();
-      await sleep(600); // wait for WinUSB handle release
+      this._log(`检测到其他 openocd 进程 (${procs.map((p) => p.Id).join(",")})，它们可能是 EmberProbe/Ozone 等工具占用的，本程序不会自动结束；如连接失败请先断开其他工具，或点击【清理残留 OpenOCD】手动清理。`, "warn");
     }
 
     const useProbe = probe || (this.cachedProbes.length === 1 ? this.cachedProbes[0] : null);
@@ -914,7 +913,11 @@ class TunerEngine extends EventEmitter {
     for (let i = 0; i < 20 && this.pollBusy; i++) {
       await sleep(25);
     }
-    await this.session.disconnect();
+    try {
+      await this.session.disconnect();
+    } finally {
+      killOwnedOpenOcd();
+    }
     this.connected = false;
     this._clearRuntimeState();
     this.disconnectReason = reason;
@@ -944,9 +947,7 @@ class TunerEngine extends EventEmitter {
       } else {
         const leftover = listOpenOcdProcesses();
         if (leftover.length > 0) {
-          this._log(`清理外部 openocd 进程 (${leftover.map((p) => p.Id).join(",")}) 后开始烧录...`, "warn");
-          killAllOpenOcd();
-          await sleep(500);
+          this._log(`检测到其他 openocd 进程 (${leftover.map((p) => p.Id).join(",")})，不会自动结束；如烧录失败请先关闭占用探针的工具，或点击【清理残留 OpenOCD】手动清理。`, "warn");
         }
       }
       const effTools = this._resolvedToolsConfig();

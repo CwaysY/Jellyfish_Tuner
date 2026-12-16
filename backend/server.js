@@ -6,7 +6,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
 const { TunerEngine } = require("./calibrator");
-const { listProbes, listOpenOcdProcesses, killAllOpenOcd } = require("./openocd_client");
+const { listProbes, listOpenOcdProcesses, killAllOpenOcd, killOwnedOpenOcd } = require("./openocd_client");
 const configMgr = require("./config_manager");
 const dmImuProto = require("./dm_imu_protocol");
 const { GitHubGitManager } = require("./github_manager");
@@ -649,6 +649,7 @@ function createServer({ engine, onShutdownRequest = null }) {
     dispose: async () => {
       serial.dispose();
       await engine.disconnect().catch(() => {});
+      killOwnedOpenOcd();
       if (typeof engine.dispose === "function") engine.dispose();
       server.close();
     },

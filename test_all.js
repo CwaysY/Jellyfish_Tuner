@@ -372,6 +372,23 @@ async function main() {
   assert.strictEqual(mixed.find((p) => p.vid === "1366").family, "jlink");
   assert.strictEqual(mixed.find((p) => p.vid === "0D28").family, "cmsis-dap");
 
+  const atkRows = [
+    { name: "USB Composite Device", description: "USB Composite Device", pnpId: "USB\\VID_04D8&PID_00DF\\ATK_20190528", manufacturer: "(Standard USB Host Controller)", service: "usbccgp", status: "OK", problem: 0, classGuid: "{36fc9e60-c465-11cf-8056-444553540000}", busReportedDesc: "ATK-HS-V3-CMSIS-DAP" },
+    { name: "USB 输入设备", description: "USB 输入设备", pnpId: "USB\\VID_04D8&PID_00DF&MI_02\\6&1A5C7253&2&0002", manufacturer: "(标准系统设备)", service: "HidUsb", status: "OK", problem: 0, classGuid: "{745a17a0-74d3-11d0-b6fe-00a0c90f57da}", busReportedDesc: "ATK-HS-V3-CMSIS-DAP" },
+    { name: "符合 HID 标准的供应商定义设备", description: "符合 HID 标准的供应商定义设备", pnpId: "HID\\VID_04D8&PID_00DF&MI_02\\7&3753A7B0&0&0000", manufacturer: "(Standard system devices)", service: "", status: "OK", problem: 0, classGuid: "{745a17a0-74d3-11d0-b6fe-00a0c90f57da}", busReportedDesc: "" },
+    { name: "USB 串行设备 (COM7)", description: "USB 串行设备", pnpId: "USB\\VID_04D8&PID_00DF&MI_00\\6&1A5C7253&2&0000", manufacturer: "Microsoft", service: "usbser", status: "OK", problem: 0, classGuid: "{4d36e978-e325-11ce-bfc1-08002be10318}", busReportedDesc: "ATK" },
+    { name: "USB Composite Device", description: "USB Composite Device", pnpId: "USB\\VID_0B05&PID_1ACE\\S9MPGDD066HZ", manufacturer: "(Standard USB Host Controller)", service: "usbccgp", status: "OK", problem: 0, classGuid: "{36fc9e60-c465-11cf-8056-444553540000}" },
+    { name: "HID Keyboard Device", description: "HID Keyboard Device", pnpId: "HID\\VID_0B05&PID_1ACE&MI_00\\7&2290976A&0&0001", manufacturer: "(标准键盘)", service: "kbdhid", status: "OK", problem: 0, classGuid: "{4d36e96b-e325-11ce-bfc1-08002be10318}" },
+    { name: "符合 HID 标准的供应商定义设备", description: "符合 HID 标准的供应商定义设备", pnpId: "HID\\VID_0B05&PID_1ACE&MI_03\\7&364EE549&0&0003", manufacturer: "(Standard system devices)", service: "", status: "OK", problem: 0, classGuid: "{745a17a0-74d3-11d0-b6fe-00a0c90f57da}" },
+  ];
+  const atk = oc.classifyProbes(atkRows);
+  assert.strictEqual(atk.length, 1, `Expected 1 ATK CMSIS-DAP probe, got ${JSON.stringify(atk.map((p) => p.name))}`);
+  assert.strictEqual(atk[0].family, "cmsis-dap");
+  assert.strictEqual(atk[0].vid, "04D8");
+  assert.strictEqual(atk[0].pid, "00DF");
+  assert.strictEqual(atk[0].name, "ATK-HS-V3-CMSIS-DAP");
+  assert.strictEqual(atk[0].serialHint, "ATK_20190528");
+
   const liveScan = oc.scanProbes();
   assert(Array.isArray(liveScan.probes), "scanProbes().probes must be an array");
   assert(/serial_bridge|powershell/.test(liveScan.source), `Unexpected probe scan source: ${liveScan.source}`);

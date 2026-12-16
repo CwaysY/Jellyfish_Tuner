@@ -9,7 +9,8 @@ const { spawn, execFileSync, spawnSync } = require("child_process");
 
 const TCL_EOF = Buffer.from([0x1a]);
 const SERIAL_BRIDGE_EXE = path.join(__dirname, "..", "bin", "serial_bridge.exe");
-const PNP_QUERY_TIMEOUT_MS = 15000;
+const ownedOpenOcdPids = new Set();
+const PNP_QUERY_TIMEOUT_MS = 30000;
 const BRIDGE_PROBE_TIMEOUT_MS = 8000;
 
 // Known USB debug-probe vendors (whole VID) and specific VID:PID pairs.
@@ -24,7 +25,15 @@ const KNOWN_PROBE_VID_PIDS = new Set([
   "1FC9:0090", "1FC9:0143",
   "2E3C:0001", "0C45:0001", "0416:0001",
 ]);
-const PROBE_NAME_RE = /CMSIS[- _]?DAP|DAP[- ]?Link|DAPLink|ST[- ]?Link|J[- ]?Link|WCH[- ]?Link|Horco|Debug[- ]?Probe|SWD|OpenOCD|Black[- ]?Magic|XDS110|FT2232|FT232H|调试器|仿真器/i;
+const PROBE_NAME_RE = /CMSIS[- _]?DAP|DAP[- ]?Link|DAPLink|ST[- ]?Link|J[- ]?Link|WCH[- ]?Link|Horco|ATK|HS[- ]?V3|Debug[- ]?Probe|SWD|JTAG|OpenOCD|Black[- ]?Magic|XDS110|FT2232|FT232H|调试器|仿真器|下载器/i;
+const HID_CLASS_GUID = "745A17A0-74D3-11D0-B6FE-00A0C90F57DA";
+const USB_CLASS_GUID = "36FC9E60-C465-11CF-8056-444553540000";
+const AUDIO_CLASS_GUID = "4D36E96C-E325-11CE-BFC1-08002BE10318";
+const VIDEO_CLASS_GUID = "CA3E7AB9-B4C3-4AE6-8251-579EF933890F";
+const STORAGE_CLASS_GUID = "4D36E97B-E325-11CE-BFC1-08002BE10318";
+const NON_PROBE_RE = /Keyboard|Mouse|Audio|Video|Webcam|Camera|Bluetooth|Hub|Storage|Mass Storage|Network|WLAN|Ethernet|Gamepad|Touchpad|Speaker|Headphone|EarPods|Consumer Control|System Control|键盘|鼠标|音频|视频|摄像头|蓝牙|集线器|网卡|游戏手柄|打印机|用户控制|系统控制/i;
+const VENDOR_HID_RE = /vendor[- ]?defined|供应商定义/i;
+const GENERIC_USB_NAME_RE = /^(USB (Input Device|输入设备|设备|复合设备)|USB Composite Device|USB 复合设备|未知设备|HID-compliant|HID 设备|HID 标准|符合 HID 标准)/i;
 const PORTS_CLASS_GUID = "4D36E978-E325-11CE-BFC1-08002BE10318";
 const WINUSB_CLASS_GUID = "88BAE032-5A81-49F0-BC3D-A4FF138216D6";
 
@@ -69,7 +78,9 @@ const PNP_PS_SCRIPT = [
   "  if ($d.PSObject.Properties['ClassGuid'] -and $d.ClassGuid) { $guid = [string]$d.ClassGuid }",
   "  $problem = 0",
   "  if ($d.PSObject.Properties['ConfigManagerErrorCode'] -and $null -ne $d.ConfigManagerErrorCode) { $problem = [int]$d.ConfigManagerErrorCode }",
-  "  [void]$rows.Add([pscustomobject]@{ name = $name; description = $desc; pnpId = $pnp; manufacturer = $manu; service = $svc; status = $st; problem = $problem; classGuid = $guid })",
+  "  $busDesc = ''",
+  "  try { if ($pnp.StartsWith('USB\\') -or $pnp.StartsWith('HID\\')) { $bp = Get-PnpDeviceProperty -InstanceId $pnp -KeyName 'DEVPKEY_Device_BusReportedDeviceDesc' -ErrorAction Stop; if ($bp -and $bp.Data) { $busDesc = [string]$bp.Data } } } catch {}",
+  "  [void]$rows.Add([pscustomobject]@{ name = $name; description = $desc; pnpId = $pnp; manufacturer = $manu; service = $svc; status = $st; problem = $problem; classGuid = $guid; busReportedDesc = $busDesc })",
   "}",
   "$payload = [pscustomobject]@{ source = $src; devices = $rows } | ConvertTo-Json -Depth 4 -Compress",
   "$b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))",
@@ -110,63 +121,138 @@ function _runPowerShell(script, timeoutMs = PNP_QUERY_TIMEOUT_MS) {
   throw new Error(lastErr.message + (extra.length ? " | " + extra.join(" | ") : ""));
 }
 
+function _normGuid(value) {
+  return String(value || "").trim().replace(/^\{|\}$/g, "").toUpperCase();
+}
+
+function _inferProbeFamily(vid, hay) {
+  if (vid === "1366" || /J[- ]?Link|SEGGER/i.test(hay)) return "jlink";
+  if (vid === "0483" || /ST[- ]?Link|STLINK/i.test(hay)) return "stlink";
+  return "cmsis-dap";
+}
+
 function classifyProbes(rawDevices) {
   const devices = Array.isArray(rawDevices) ? rawDevices : [];
+  const parsed = [];
   const parentSerials = new Map();
   for (const d of devices) {
     if (!d) continue;
     const id = String(d.pnpId || d.instanceId || "").trim();
-    const m = id.match(/^USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})\\([^\\&]+)$/i);
-    if (m) parentSerials.set(`${m[1].toUpperCase()}_${m[2].toUpperCase()}`, m[3]);
-  }
-  const rows = [];
-  for (const d of devices) {
-    if (!d) continue;
-    const id = String(d.pnpId || d.instanceId || "").trim();
-    const m = id.match(/^(USB|HID)\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})(?:&MI_[0-9A-F]{2})?\\(.+)$/i);
+    const m = id.match(/^(USB|HID)\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})(?:&MI_([0-9A-F]{2}))?\\(.+)$/i);
     if (!m) continue;
-    const vid = m[2].toUpperCase();
-    const pid = m[3].toUpperCase();
-    const inst = m[4];
+    const parent = id.match(/^USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})\\([^\\&]+)$/i);
+    if (parent) parentSerials.set(`${parent[1].toUpperCase()}_${parent[2].toUpperCase()}`, parent[3]);
+    parsed.push({
+      raw: d,
+      id,
+      vid: m[2].toUpperCase(),
+      pid: m[3].toUpperCase(),
+      mi: (m[4] || "").toUpperCase(),
+      inst: m[5],
+    });
+  }
+
+  const groups = new Map();
+  for (const item of parsed) {
+    const d = item.raw;
     const name = String(d.name || d.friendlyName || d.description || "").trim();
     const description = String(d.description || "").trim();
     const manufacturer = String(d.manufacturer || "").trim();
     const service = String(d.service || "").trim();
-    const status = String(d.status || "").trim();
-    const classGuid = String(d.classGuid || "").trim().replace(/^\{|\}$/g, "").toUpperCase();
-    const problem = Number(d.problem || 0) || 0;
-    if (classGuid === PORTS_CLASS_GUID) continue; // CDC COM port child of composite probe
-    const known = KNOWN_PROBE_VIDS.has(vid) || KNOWN_PROBE_VID_PIDS.has(`${vid}:${pid}`);
-    const hay = `${name} ${description} ${manufacturer}`;
-    if (!known && !PROBE_NAME_RE.test(hay)) continue;
-    const family = vid === "1366" ? "jlink" : vid === "0483" ? "stlink" : "cmsis-dap";
-    const serialHint = !inst.includes("&") ? inst : (parentSerials.get(`${vid}_${pid}`) || "");
-    const genericName = /^(USB (Input Device|输入设备|设备|复合设备)|未知设备|USB Composite Device|HID-compliant|HID 设备|HID 标准)/i.test(name);
-    const displayName = name && !genericName ? name : `${friendlyProbeLabel(vid, pid, family)} (${vid}:${pid})`;
+    const product = String(d.busReportedDesc || d.busReportedDeviceDesc || d.product || "").trim();
+    const classGuid = _normGuid(d.classGuid);
+    const hay = [name, description, manufacturer, product, service].join(" ");
+    const serial = parentSerials.get(`${item.vid}_${item.pid}`) || (!item.inst.includes("&") ? item.inst : "");
+    const key = `${item.vid}:${item.pid}:${serial || "noserial"}`;
+    item.groupKey = key;
+    item.serial = serial;
+    item.classGuid = classGuid;
+    item.name = name;
+    item.description = description;
+    item.manufacturer = manufacturer;
+    item.service = service;
+    item.product = product;
+    let g = groups.get(key);
+    if (!g) {
+      g = {
+        key,
+        vid: item.vid,
+        pid: item.pid,
+        product: "",
+        hay: "",
+        known: KNOWN_PROBE_VIDS.has(item.vid) || KNOWN_PROBE_VID_PIDS.has(`${item.vid}:${item.pid}`),
+        hasHidVendor: false,
+        hasWinUsb: false,
+        hasCom: false,
+        hasKbdMouse: false,
+        hasAudioVideo: false,
+        hasStorage: false,
+        hasNonProbeText: false,
+      };
+      groups.set(key, g);
+    }
+    g.hay += " " + hay;
+    if (product && !g.product) g.product = product;
+    g.hasHidVendor = g.hasHidVendor || (classGuid === HID_CLASS_GUID && VENDOR_HID_RE.test(`${name} ${description}`));
+    g.hasWinUsb = g.hasWinUsb || classGuid === WINUSB_CLASS_GUID || /winusb|libusbk|libusb0/i.test(`${service} ${manufacturer}`);
+    g.hasCom = g.hasCom || classGuid === PORTS_CLASS_GUID || /usbser/i.test(service) || /\(COM\d+\)/i.test(name);
+    g.hasKbdMouse = g.hasKbdMouse || /kbdhid|mouhid|kbdclass|mouclass/i.test(service) || /Keyboard|Mouse|键盘|鼠标/i.test(`${name} ${description}`);
+    g.hasAudioVideo = g.hasAudioVideo || classGuid === AUDIO_CLASS_GUID || classGuid === VIDEO_CLASS_GUID || /usbaudio|usbvideo/i.test(service) || /Audio|Video|Webcam|Camera|音频|视频|摄像头/i.test(`${name} ${description}`);
+    g.hasStorage = g.hasStorage || classGuid === STORAGE_CLASS_GUID || /usbstor|disk/i.test(service) || /Storage|Mass Storage|磁盘/i.test(`${name} ${description}`);
+    g.hasNonProbeText = g.hasNonProbeText || NON_PROBE_RE.test(hay);
+  }
+
+  for (const g of groups.values()) {
+    g.known = g.known || PROBE_NAME_RE.test(g.hay);
+    g.family = _inferProbeFamily(g.vid, g.hay);
+    const genericMatch =
+      (g.hasHidVendor && !g.hasKbdMouse && !g.hasAudioVideo && !g.hasStorage && !g.hasNonProbeText) ||
+      (g.hasWinUsb && !g.hasKbdMouse && !g.hasAudioVideo && !g.hasStorage && !g.hasNonProbeText);
+    g.candidate = g.known || genericMatch;
+  }
+
+  const rows = [];
+  for (const item of parsed) {
+    const g = groups.get(item.groupKey);
+    if (!g || !g.candidate) continue;
+    if (item.classGuid === PORTS_CLASS_GUID) continue;
+    if (/Keyboard|Mouse|键盘|鼠标/i.test(item.name)) continue;
+    const classGuid = item.classGuid;
+    const name = item.name;
+    const description = item.description;
+    const manufacturer = item.manufacturer;
+    const service = item.service;
+    const product = item.product || g.product;
+    const hay = `${name} ${description} ${manufacturer} ${product}`;
+    const genericName = GENERIC_USB_NAME_RE.test(name);
+    const displayName = name && !genericName ? name : (product || `${friendlyProbeLabel(item.vid, item.pid, g.family)} (${item.vid}:${item.pid})`);
     let score = 0;
     if (/CMSIS[- _]?DAP|DAP[- ]?Link|DAPLink/i.test(hay)) score += 60;
-    if (/Horco|ST[- ]?Link|J[- ]?Link|WCH[- ]?Link|Debug[- ]?Probe|CMSIS/i.test(hay)) score += 25;
-    if (/v2|WinUSB/i.test(name) || classGuid === WINUSB_CLASS_GUID) score += 30;
+    if (/Horco|ST[- ]?Link|J[- ]?Link|WCH[- ]?Link|ATK|Debug[- ]?Probe|CMSIS/i.test(hay)) score += 25;
+    if (/v2|WinUSB/i.test(`${name} ${product}`) || classGuid === WINUSB_CLASS_GUID) score += 30;
     if (/WinUSB|libusbK|libusb0/i.test(service) || /WinUsb/i.test(manufacturer)) score += 20;
+    if (classGuid === HID_CLASS_GUID) score += 12;
     if (!/Composite|复合设备/i.test(`${name} ${description}`)) score += 10;
     if (!/^(USB (Input Device|输入设备|设备)|HID-compliant|HID 设备|未知设备)/i.test(name)) score += 8;
-    if (serialHint) score += 5;
+    if (item.serial) score += 5;
     rows.push({
-      family,
-      vid,
-      pid,
+      family: g.family,
+      vid: item.vid,
+      pid: item.pid,
       name: displayName,
       description,
       manufacturer,
       service,
-      status,
-      problem,
+      status: String(item.raw.status || "").trim(),
+      problem: Number(item.raw.problem || 0) || 0,
       className: classGuid,
-      instanceId: id,
-      serialHint,
+      instanceId: item.id,
+      serialHint: item.serial,
+      product,
       score,
     });
   }
+
   const map = new Map();
   for (const p of rows) {
     const key = `${p.family}:${p.vid}:${p.pid}:${p.serialHint || "noserial"}`;
@@ -299,6 +385,48 @@ function killAllOpenOcd() {
   }
 }
 
+function _killPidTree(pid) {
+  if (!pid) return false;
+  try {
+    if (process.platform === "win32") {
+      execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 4000, stdio: "ignore" });
+    } else {
+      process.kill(pid, "SIGKILL");
+    }
+    return true;
+  } catch {
+    try { process.kill(pid, "SIGKILL"); return true; } catch { return false; }
+  }
+}
+
+function _trackOpenOcdProcess(proc) {
+  if (!proc || !proc.pid) return proc;
+  ownedOpenOcdPids.add(proc.pid);
+  proc.once("exit", () => ownedOpenOcdPids.delete(proc.pid));
+  return proc;
+}
+
+function killOwnedOpenOcd() {
+  const pids = [...ownedOpenOcdPids];
+  for (const pid of pids) {
+    _killPidTree(pid);
+    ownedOpenOcdPids.delete(pid);
+  }
+  return pids;
+}
+
+function _waitForExit(proc, timeoutMs) {
+  return new Promise((resolve) => {
+    if (!proc || proc.exitCode !== null) return resolve(true);
+    let timer = null;
+    proc.once("exit", () => {
+      if (timer) clearTimeout(timer);
+      resolve(true);
+    });
+    timer = setTimeout(() => resolve(false), timeoutMs);
+  });
+}
+
 class OpenOcdSession {
   constructor(openocdExe) {
     this.openocdExe = openocdExe;
@@ -392,7 +520,7 @@ class OpenOcdSession {
         }
       }, 9000);
 
-      const proc = spawn(this.openocdExe, args, { windowsHide: true });
+      const proc = _trackOpenOcdProcess(spawn(this.openocdExe, args, { windowsHide: true }));
       proc.on("error", (err) => {
         if (!settled) {
           settled = true;
@@ -478,6 +606,13 @@ class OpenOcdSession {
             this.pendingResolve = null;
             this.pendingReject = null;
           }
+          if (this.proc) {
+            const pid = this.proc.pid;
+            this.proc = null;
+            _killPidTree(pid);
+            ownedOpenOcdPids.delete(pid);
+          }
+          killOwnedOpenOcd();
           if (this.onDisconnect) this.onDisconnect(new Error("OpenOCD Tcl 通道断开"));
         }
       });
@@ -650,16 +785,14 @@ class OpenOcdSession {
     if (this.proc) {
       const p = this.proc;
       this.proc = null;
-      await new Promise((resolve) => {
-        const t = setTimeout(() => {
-          try { p.kill("SIGKILL"); } catch {}
-          resolve();
-        }, 900);
-        p.once("exit", () => { clearTimeout(t); resolve(); });
-      });
-      // Give WinUSB a brief moment to release device handle cleanly
-      await new Promise((r) => setTimeout(r, 250));
+      if (!(await _waitForExit(p, 550))) {
+        _killPidTree(p.pid);
+        await _waitForExit(p, 800);
+      }
+      await new Promise((r) => setTimeout(r, 150));
     }
+    killOwnedOpenOcd();
+    await new Promise((r) => setTimeout(r, 100));
     this.rxBuf = Buffer.alloc(0);
     this.queue = Promise.resolve();
   }
@@ -684,7 +817,7 @@ class OpenOcdSession {
 
     const lines = [];
     await new Promise((resolve, reject) => {
-      const proc = spawn(this.openocdExe, args, { windowsHide: true });
+      const proc = _trackOpenOcdProcess(spawn(this.openocdExe, args, { windowsHide: true }));
       proc.on("error", (err) => reject(new Error(`无法启动 OpenOCD (${this.openocdExe}): ${err.message}`)));
       const bufs = { out: "", err: "" };
       const makeHandler = (key) => (chunk) => {
@@ -722,5 +855,6 @@ module.exports = {
   _listPnpViaPowerShell,
   listOpenOcdProcesses,
   killAllOpenOcd,
+  killOwnedOpenOcd,
   OpenOcdSession,
 };
