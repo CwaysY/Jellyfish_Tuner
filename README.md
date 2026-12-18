@@ -11,8 +11,8 @@
 - **便携版 Node.js**：`bin\node\node.exe`（无需另外安装 Node.js）；
 - **OpenOCD**：`bin\tools\openocd\bin\openocd.exe`（含 `openocd\scripts`，自动识别为“内置组件”，无需配置 PATH）；
 - **云台 / 底盘板 ELF 及预解析缓存**：
-  - `data\firmware\gimbal\basic_framework.elf.elf`
-  - `data\firmware\chassis\basic_framework.elf.elf`
+  - `data\firmware\gimbal\basic_framework.elf`
+  - `data\firmware\chassis\basic_framework.elf`
   - `data\elf_cache\<ELF SHA256 前16位>.json`（已由开发机提前解析好符号地址与结构体偏移，观测端不需要 `arm-none-eabi-gdb / nm`）。
 
 ### 1. 下载与启动
@@ -32,7 +32,7 @@
 3. 点击 **连接 SWD**。
    - 如果弹出“工具链缺失警告”（例如缺少 `arm-none-eabi-gdb / nm` 或 VS Code 扩展）：**忽略即可**，只观测不需要它们，程序会继续连接；
    - 如果提示找不到 ELF：确认顶部选择的板型与仓库中 `data\firmware` 下的 ELF 对应，并确认下载的是最新 `Host_Win` 分支。
-4. 连接成功后即可在仪表盘、曲线、电机状态、参数页面实时查看数据；按空格键可触发软件急停。
+4. 连接成功后即可在仪表盘、曲线、电机状态、参数页面实时查看数据（急停/失能请使用遥控器左拨杆打下或直接断电）。
 5. 若提示探针未检测到：点击探针选择框旁的刷新按钮；CMSIS-DAP v2 调试器在部分新电脑上需要先用 Zadig 安装一次 **WinUSB** 驱动（CMSIS-DAP v1 HID 模式免驱）。
 6. 探针识别不写死 VID/PID：会读取 Windows 上报的产品名和接口类型（如 `ATK-HS-V3-CMSIS-DAP`、`CMSIS-DAP`、`DAPLink`、`ST-Link`、`J-Link`、`WCH-Link` 及 WinUSB/HID 调试接口），不同品牌的调试器应能自动出现在探针列表中；未知品牌按 CMSIS-DAP 处理。
 
@@ -60,8 +60,8 @@
 ## 三、固件更新后如何刷新 ELF 缓存
 
 - 每次通过上位机**成功烧录**（`烧录 build/Debug 当前 ELF` 或 `切换宏 + 编译并烧录`）后，会自动把本次烧录的 ELF 复制到：
-  - 云台板：`data\firmware\gimbal\basic_framework.elf.elf`
-  - 底盘板：`data\firmware\chassis\basic_framework.elf.elf`
+  - 云台板：`data\firmware\gimbal\basic_framework.elf`
+  - 底盘板：`data\firmware\chassis\basic_framework.elf`
   - 并更新 `data\firmware\manifest.json`（记录板型、SHA256、固件编译时间、保存时间等）；
   - 同时 `data\elf_cache\<sha前16位>.json` 会保存该 ELF 的预解析结果。
 - 当前仓库内置的两份 ELF：最近一次烧录的 **GIMBAL**（2026-12-15 19:44:34 构建）和为补齐缓存由当前源码构建的 **CHASSIS**（2026-12-15 22:42:15 构建）。
@@ -72,8 +72,8 @@
 
 1. 编译工具链：安装 VS Code 并安装 **STM32CubeIDE for Visual Studio Code** 扩展（提供 `cube-cmake` / `cube.exe`），或在本机配置 `cmake.exe` 回退；同时在 `data\config.json` 的 `workspaceDir` 指向固件仓库路径（默认示例为 `D:\Common_Project\suspension_infantry`）。
 2. 上位机按钮：
-   - **连接 SWD / 断开 / 急停（空格）**；
-   - **切换宏 + 编译并烧录当前板**：先修改 `application\robot_param.h` 中的 `SENTRY_GIMBAL_BOARD` / `SENTRY_CHASSIS_BOARD` 宏，再自动调用 VS Code STM32Cube 的 `cube-cmake --build build/Debug --` 编译 `build\Debug\basic_framework.elf.elf`，随后烧录并验签；
+   - **连接 SWD / 断开**；
+   - **切换宏 + 编译并烧录当前板**：先修改 `application\robot_param.h` 中的 `SENTRY_GIMBAL_BOARD` / `SENTRY_CHASSIS_BOARD` 宏，再自动调用 VS Code STM32Cube 的 `cube-cmake --build build/Debug --` 编译 `build\Debug\basic_framework.elf`，随后烧录并验签；
    - **切换宏并仅编译 Debug ELF**：只编译不烧录；
    - **烧录 build/Debug 当前 ELF**：只读取现有 ELF 烧录，不编译、不改源码。
 3. 编译产生的新 ELF 需要 `arm-none-eabi-gdb.exe` / `arm-none-eabi-nm.exe` 来解析符号和结构体偏移；若未检测到会在工具链检查中给出警告，可指定包含 ARM 工具链的目录。
@@ -88,7 +88,7 @@
   ```
 - 已安装环境下，可在上位机【GitHub / 源码管理】页登录 GitHub 后点击 **⬇ 下拉 Host_Win 并自动重启上位机**：后台会自动 `git pull`，清理旧启动器/旧 Edge 窗口，必要时重编 `JellyfishTuner.exe` 与 `bin\serial_bridge.exe`，然后重新启动；过程记录在 `logs\update.log`。更新前若上位机目录有未提交修改，可勾选“更新前自动 Stash”。
 - **在线检查/下拉更新仅适用于 `git clone` 部署的目录（目录内必须有 `.git`）**。通过 GitHub 页面 **Code → Download ZIP** 解压得到的目录不是 Git 仓库，点击检查/下拉更新会提示“当前上位机目录是 ZIP 解压版本（没有 .git 目录）”；ZIP 用户请直接重新下载最新 ZIP 覆盖替换（保留 `data\config.json`、`data\edge_profile` 等本机文件），或改用上面的 `git clone` 方式重新部署。
-- 上位机当前版本号显示在左下角 **“上位机版本”**（格式如 `v0.4.8`）；如果当前目录可用 Git 检查更新，版本号后会追加“最新”或“有更新 ↓N”。
+- 上位机当前版本号显示在左下角 **“上位机版本”**（格式如 `v0.4.9`）；如果当前目录可用 Git 检查更新，版本号后会追加“最新”或“有更新 ↓N”。
 - 主要文件：
   - `JellyfishTuner.exe`：窗口启动器（本地由 `bin\launcher.cs` 编译）；
   - `bin\node\node.exe`：内置便携版 Node.js 运行时；

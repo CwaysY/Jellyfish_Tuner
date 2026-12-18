@@ -249,10 +249,6 @@ function createServer({ engine, onShutdownRequest = null }) {
     broadcast("log", { ...entry, ts: Date.now() });
   });
   engine.on("progress", (prog) => broadcast("progress", prog));
-  engine.on("estop", (es) => {
-    writeDiskLog(`[estop] active=${es.active}`);
-    broadcast("estop", es);
-  });
 
   const serial = new SerialBridgeClient((ev, data) => broadcast(ev, data));
   const gitMgr = new GitHubGitManager(() => engine.config.workspaceDir, () => ROOT_DIR);
@@ -413,9 +409,6 @@ function createServer({ engine, onShutdownRequest = null }) {
       case "disconnect":
         await engine.disconnect();
         return { ok: true };
-
-      case "estop.set":
-        return engine.setEstop(params.enable !== false);
 
       case "dm.calibCmd":
         return engine.sendDmCalibCmd(params.board, Number(params.cmd));

@@ -448,8 +448,8 @@ async function main() {
   console.log("=== 5. Bundled Firmware ELF + Pre-parsed Cache Inspection (read-only) ===");
   assert.strictEqual(
     path.resolve(cfg.elfPath),
-    path.resolve(path.join(cfg.workspaceDir, "build", "Debug", "basic_framework.elf.elf")),
-    "config.elfPath must point to build/Debug/basic_framework.elf.elf"
+    path.resolve(path.join(cfg.workspaceDir, "build", "Debug", "basic_framework.elf")),
+    "config.elfPath must point to build/Debug/basic_framework.elf"
   );
   const bundledManifest = cal.readFirmwareManifest();
   for (const boardKey of ["gimbal", "chassis"]) {
@@ -464,14 +464,14 @@ async function main() {
     const board = curElf.fwIdentity.boardName;
     assert.strictEqual(board.toUpperCase(), boardKey.toUpperCase(), `Bundled ELF identity mismatch for ${boardKey}: ${board}`);
     if (board === "GIMBAL") {
-      const missingGm = ["g_gimbal_tuner_estop", "yaw_motor", "pitch_motor", "friction_l", "friction_r", "loader", "hcan1", "hcan2"].filter((k) => !curElf.symbols[k]);
+      const missingGm = ["yaw_motor", "pitch_motor", "friction_l", "friction_r", "loader", "hcan1", "hcan2"].filter((k) => !curElf.symbols[k]);
       const missingOff = ["DM_T_MOS", "DM_STOP_FLAG", "DM_COMM_DAEMON", "DJI_ECD", "DJI_SPEED", "DJI_CURRENT", "DJI_DAEMON", "DAEMON_TEMP", "CAN_HANDLE", "CAN_TX_ID", "CAN_RX_ID"].filter((k) => curElf.offsets[k] === undefined);
       assert.strictEqual(missingGm.length, 0, `Missing Gimbal DWARF symbols: ${missingGm}`);
       assert.strictEqual(missingOff.length, 0, `Missing struct offsets: ${missingOff}`);
       console.log(`  GIMBAL bundled ELF+cache (no arm tools needed): syms=${Object.keys(curElf.symbols).length}, offsets=${Object.keys(curElf.offsets).length}`);
     } else if (board === "CHASSIS") {
       const missingCh = [
-        "g_chassis_tuner_estop", "g_chassis_calib_cmd", "s_Kv", "s_state", "s_z_t", "LEG_CALIB[0].zero_deg",
+        "g_chassis_calib_cmd", "s_Kv", "s_state", "s_z_t", "LEG_CALIB[0].zero_deg",
         "s_in.q[0]", "s_out.q_star[0]", "s_out.dbg.f_att[0]", "Chassis_IMU_data",
         "hip[0]", "hip[3]", "driven[0]", "driven[3]", "hcan1", "hcan2",
       ].filter((k) => !curElf.symbols[k]);
@@ -867,12 +867,18 @@ async function main() {
   console.log("=== 7b. Last-Flashed ELF Cache & Local ELF Fallback ===");
   const fwTmp = fs.mkdtempSync(path.join(os.tmpdir(), "jft_fwcache_"));
   try {
-    const curElf = fs.existsSync(cfg.elfPath) ? cfg.elfPath : path.join(cfg.workspaceDir, "build", "Debug", "basic_framework.elf.elf");
+    const curElf = fs.existsSync(cfg.elfPath) ? cfg.elfPath : path.join(cfg.workspaceDir, "build", "Debug", "basic_framework.elf");
     if (fs.existsSync(curElf)) {
       const info = elf.inspectElf(curElf, cfg);
+      const legacyDir = path.join(fwTmp, info.fwIdentity.boardName.toLowerCase());
+      fs.mkdirSync(legacyDir, { recursive: true });
+      const legacyFile = path.join(legacyDir, "basic_framework.elf.elf");
+      fs.writeFileSync(legacyFile, "legacy");
       const savedG = cal.saveLastFlashedElf(curElf, info, fwTmp);
       const board = info.fwIdentity.boardName;
       assert.strictEqual(savedG.meta.board, board);
+      assert(savedG.path.endsWith("basic_framework.elf") && !savedG.path.endsWith(".elf.elf"), "Saved ELF must use single .elf suffix");
+      assert(!fs.existsSync(legacyFile), "saveLastFlashedElf must remove stale legacy .elf.elf");
       assert(fs.existsSync(savedG.path), "Saved last-flashed ELF must exist in host firmware cache");
       assert.strictEqual(cal.resolveSavedElfPath(board, fwTmp), savedG.path);
       const fakeChassis = { ...info, fwIdentity: { ...info.fwIdentity, boardName: "CHASSIS" } };
@@ -881,7 +887,20 @@ async function main() {
       assert(fs.existsSync(cal.resolveSavedElfPath("CHASSIS", fwTmp)), "Chassis last-flashed ELF must resolve");
       const manifest = cal.readFirmwareManifest(fwTmp);
       assert(manifest.gimbal || manifest.chassis, "manifest.json must record saved boards");
-      console.log(`  OK last-flashed ELF cache save/resolve (${board} + CHASSIS, manifest.json)`);
+      // Verify legacy .elf.elf config fallback and single-.elf preference
+      const wsElfDir = path.join(fwTmp, "ws_build");
+      fs.mkdirSync(wsElfDir, { recursive: true });
+      const wsSingle = path.join(wsElfDir, "basic_framework.elf");
+      const wsLegacy = path.join(wsElfDir, "basic_framework.elf.elf");
+      const resEng = Object.create(cal.TunerEngine.prototype);
+      resEng.config = { elfPath: wsLegacy, activeBoard: "GIMBAL", firmwareCacheDir: fwTmp };
+      fs.writeFileSync(wsLegacy, "old");
+      assert.strictEqual(resEng._resolveElfPath().path, wsLegacy, "Should fall back to legacy .elf.elf when only legacy exists");
+      fs.writeFileSync(wsSingle, "new");
+      assert.strictEqual(resEng._resolveElfPath().path, wsSingle, "Should prefer single .elf even when config.elfPath still says .elf.elf");
+      resEng.config.elfPath = wsSingle;
+      assert.strictEqual(resEng._resolveElfPath().path, wsSingle);
+      console.log(`  OK last-flashed ELF cache save/resolve (${board} + CHASSIS, manifest.json, single .elf)`);
     } else {
       console.log("  (no build/Debug ELF found; skipped last-flashed cache test)");
     }
@@ -1019,10 +1038,15 @@ async function main() {
     assert(snapMotors.gimbal[1].label.includes("空"), "Empty pitch label must clearly show 空");
     assert.strictEqual(snapMotors.gimbal[1].motorTypeMismatch, true);
 
-    // Case F: Frontend no longer hardcodes DM4310 for yaw/pitch UI
+    // Case F: Frontend no longer hardcodes DM4310 for yaw/pitch UI, and software E-Stop is fully removed
     const appUiSrc = fs.readFileSync(path.join(ROOT, "frontend/app.js"), "utf8");
     const elfUiSrc = fs.readFileSync(path.join(ROOT, "backend/elf_inspector.js"), "utf8");
+    const srvUiSrc = fs.readFileSync(path.join(ROOT, "backend/server.js"), "utf8");
+    const idxHtmlSrc = fs.readFileSync(path.join(ROOT, "frontend/index.html"), "utf8");
     assert(elfUiSrc.includes("DM_MOTOR_TYPE"), "elf_inspector.js must query DM_MOTOR_TYPE");
+    assert(!elfUiSrc.includes("g_gimbal_tuner_estop") && !elfUiSrc.includes("g_chassis_tuner_estop"), "elf_inspector.js must not query removed tuner_estop symbols");
+    assert(!srvUiSrc.includes("estop.set") && !appUiSrc.includes("estop.set") && !idxHtmlSrc.includes("btnEstop"), "Software E-Stop UI/RPC must be removed");
+    assert.strictEqual(typeof cal.TunerEngine.prototype.setEstop, "undefined", "TunerEngine.setEstop must be removed");
     assert(appUiSrc.includes("getGimbalAxisTypeInfo") && appUiSrc.includes("syncGimbalMotorTypeChangeFeedback"));
     assert(!appUiSrc.includes('tl("Yaw 轴 (DM4310)"'), "app.js must not hardcode DM4310 on Yaw standby card");
     assert(!appUiSrc.includes('tl("Pitch 轴 (DM4310)"'), "app.js must not hardcode DM4310 on Pitch standby card");

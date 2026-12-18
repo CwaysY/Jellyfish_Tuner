@@ -94,19 +94,6 @@ code { font-family: var(--mono); background: #212530; padding: 1px 5px; border-r
 .btn-red:hover:not(:disabled) { background: linear-gradient(135deg, #ff1e38 0%, #be123c 100%); }
 .btn-ghost { background: #181b23; border-color: var(--border-hi); }
 
-.btn-estop {
-  background: linear-gradient(135deg, #dc2626 0%, #7f1d1d 100%);
-  border-color: #ff4455; color: #fff; font-weight: 800; letter-spacing: 0.6px;
-  display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px;
-}
-.btn-estop.active {
-  background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
-  box-shadow: 0 0 18px rgba(255, 30, 56, 0.7);
-  animation: pulseStop 1s infinite alternate;
-}
-@keyframes pulseStop { from { box-shadow: 0 0 8px rgba(255, 30, 56, 0.4); } to { box-shadow: 0 0 22px rgba(255, 30, 56, 0.9); } }
-.estop-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; display: inline-block; }
-
 /* Workspace Split */
 .workspace-body { display: flex; flex: 1; min-height: 0; }
 .sidebar {

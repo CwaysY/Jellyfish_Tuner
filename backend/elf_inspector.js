@@ -18,7 +18,6 @@ const COMMON_EXPRS = [
 ];
 
 const GIMBAL_EXPRS = [
-  "g_gimbal_tuner_estop",
   "g_gimbal_calib_cmd",
   "gimbal_cmd_send.yaw",
   "gimbal_cmd_send.pitch",
@@ -63,7 +62,6 @@ const GIMBAL_EXPRS = [
 ];
 
 const CHASSIS_EXPRS = [
-  "g_chassis_tuner_estop",
   "g_chassis_calib_cmd",
   "g_tau_arm_sweep_en",
   "g_tau_arm_sweep_idx",

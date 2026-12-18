@@ -1,4 +1,4 @@
-// Core calibration, live telemetry, safety E-Stop, CAD table extraction, and parameter write engine.
+// Core calibration, live telemetry, CAD table extraction, and parameter write engine.
 "use strict";
 
 const EventEmitter = require("events");
@@ -11,6 +11,8 @@ const configMgr = require("./config_manager");
 const toolchainMgr = require("./toolchain_manager");
 
 const HOST_FIRMWARE_DIR = path.resolve(__dirname, "..", "data", "firmware");
+const DEFAULT_ELF_FILENAME = "basic_framework.elf";
+const LEGACY_ELF_FILENAME = "basic_framework.elf.elf";
 const APP_VERSION = (() => {
   try { return fs.readFileSync(path.resolve(__dirname, "..", "VERSION"), "utf8").trim(); } catch { return ""; }
 })();
@@ -26,8 +28,10 @@ function boardCacheKey(boardName) {
 function resolveSavedElfPath(boardName, rootDir = HOST_FIRMWARE_DIR) {
   const key = boardCacheKey(boardName);
   const dir = path.join(rootDir, key);
-  const preferred = path.join(dir, "basic_framework.elf.elf");
+  const preferred = path.join(dir, DEFAULT_ELF_FILENAME);
   if (fs.existsSync(preferred)) return preferred;
+  const legacy = path.join(dir, LEGACY_ELF_FILENAME);
+  if (fs.existsSync(legacy)) return legacy;
   try {
     const files = fs.readdirSync(dir).filter((f) => /\.elf(?:\.elf)?$/i.test(f));
     if (files.length) {
@@ -54,8 +58,14 @@ function saveLastFlashedElf(elfPath, elfInfo, rootDir = HOST_FIRMWARE_DIR) {
   if (!board || key === "unknown") throw new Error("无法从 ELF 身份识别板型，未保存上次烧录 ELF");
   const dir = path.join(rootDir, key);
   fs.mkdirSync(dir, { recursive: true });
-  const dest = path.join(dir, "basic_framework.elf.elf");
-  fs.copyFileSync(elfPath, dest);
+  const dest = path.join(dir, DEFAULT_ELF_FILENAME);
+  if (path.resolve(elfPath) !== path.resolve(dest)) {
+    fs.copyFileSync(elfPath, dest);
+  }
+  const legacyDest = path.join(dir, LEGACY_ELF_FILENAME);
+  if (fs.existsSync(legacyDest)) {
+    try { fs.unlinkSync(legacyDest); } catch { /* ignore */ }
+  }
   const manifest = readFirmwareManifest(rootDir);
   const meta = {
     board,
@@ -65,7 +75,7 @@ function saveLastFlashedElf(elfPath, elfInfo, rootDir = HOST_FIRMWARE_DIR) {
     identityTime: identity.time || null,
     savedAt: new Date().toISOString(),
     sourcePath: elfPath,
-    file: `${key}/basic_framework.elf.elf`,
+    file: `${key}/${DEFAULT_ELF_FILENAME}`,
     size: fs.statSync(dest).size,
   };
   manifest[key] = meta;
@@ -577,7 +587,6 @@ class TunerEngine extends EventEmitter {
     this._resolvingMeta = new Set();
     this.pollTimer = null;
     this.pollBusy = false;
-    this.estopActive = false;
     this.activeTask = null;
     this.probeScan = null;
     this.cachedProbes = [];
@@ -770,11 +779,23 @@ class TunerEngine extends EventEmitter {
 
   _resolveElfPath() {
     const configured = this.config.elfPath || "";
-    if (configured && fs.existsSync(configured)) return { path: configured, source: "workspace" };
+    if (configured) {
+      if (/\.elf\.elf$/i.test(configured)) {
+        const normalized = configured.replace(/\.elf\.elf$/i, ".elf");
+        if (fs.existsSync(normalized)) return { path: normalized, source: "workspace" };
+        if (fs.existsSync(configured)) return { path: configured, source: "workspace" };
+      } else if (/\.elf$/i.test(configured)) {
+        if (fs.existsSync(configured)) return { path: configured, source: "workspace" };
+        const legacy = `${configured}.elf`;
+        if (fs.existsSync(legacy)) return { path: legacy, source: "workspace" };
+      } else if (fs.existsSync(configured)) {
+        return { path: configured, source: "workspace" };
+      }
+    }
     const board = this.config.activeBoard || "GIMBAL";
     const saved = resolveSavedElfPath(board, this.config.firmwareCacheDir || HOST_FIRMWARE_DIR);
     if (saved) return { path: saved, source: "saved" };
-    return { path: configured, source: "missing" };
+    return { path: configured.replace(/\.elf\.elf$/i, ".elf"), source: "missing" };
   }
 
   refreshElf() {
@@ -833,7 +854,6 @@ class TunerEngine extends EventEmitter {
       ptrs: this.ptrs,
       disconnectReason: this.disconnectReason,
       linkHealth: this.linkHealth,
-      estopActive: this.estopActive,
       activeTask: this.activeTask ? { name: this.activeTask.name, phase: this.activeTask.phase, progress: this.activeTask.progress } : null,
       pitchLimitState: this.pitchLimitState,
       workspaceConfig: parsedCfg,
@@ -1371,16 +1391,12 @@ class TunerEngine extends EventEmitter {
       };
 
       if (board === "GIMBAL" || board === "ONE") {
-        snap.estop = raw["g_gimbal_tuner_estop"] === 1;
         snap.mode = raw["gimbal_cmd_send.gimbal_mode"];
         snap.modeName = GIMBAL_MODES[snap.mode] || String(snap.mode);
-        this.estopActive = snap.estop;
       }
       if (board === "CHASSIS" || board === "ONE") {
-        snap.estop = raw["g_chassis_tuner_estop"] === 1;
         snap.chassisMode = raw["chassis_cmd_recv.chassis_mode"];
         snap.chassisModeName = CHASSIS_MODES[snap.chassisMode] || String(snap.chassisMode);
-        this.estopActive = snap.estop;
       }
 
       // Live pitch limit manual push capture hook
@@ -1406,29 +1422,7 @@ class TunerEngine extends EventEmitter {
       return snap;
   }
 
-  // ==================== Safety / E-Stop & DM CAN Commands ====================
-
-  async setEstop(enable) {
-    this.estopActive = Boolean(enable);
-    if (this.estopActive && this.activeTask) this.activeTask.abort = true;
-    const val = this.estopActive ? 1 : 0;
-    const results = [];
-    if (this.connected && this.elfInfo) {
-      if (this.elfInfo.symbols["g_gimbal_tuner_estop"]) {
-        results.push(await this._writeSym("g_gimbal_tuner_estop", val, true));
-      }
-      if (this.elfInfo.symbols["g_chassis_tuner_estop"]) {
-        if (val === 1 && this.elfInfo.symbols["g_tau_arm_sweep_en"]) {
-          await this._writeSym("g_tau_arm_sweep_en", 0, false).catch(() => {});
-        }
-        results.push(await this._writeSym("g_chassis_tuner_estop", val, true));
-      }
-    }
-    this._log(this.estopActive ? "触发全局软件急停！目标已切入 ZERO_FORCE" : "已解除软件急停", this.estopActive ? "error" : "info");
-    this.emit("estop", { active: this.estopActive });
-    this.emit("status", this.getStatus());
-    return { active: this.estopActive, results };
-  }
+  // ==================== DM CAN Commands ====================
 
   async sendDmCalibCmd(board, cmd) {
     this._requireReady({ write: true, board });
@@ -1706,8 +1700,8 @@ class TunerEngine extends EventEmitter {
     const rawPoints = [];
     try {
       const m = await this._readSym("gimbal_cmd_recv.gimbal_mode");
-      if (m === 0 || this.estopActive) {
-        throw new Error("云台当前处于 ZERO_FORCE 或急停状态。请先拨动遥控器使云台进入 GYRO/FREE 上电稳定状态后再开始！");
+      if (m === 0) {
+        throw new Error("云台当前处于 ZERO_FORCE 状态。请先拨动遥控器使云台进入 GYRO/FREE 上电稳定状态后再开始！");
       }
 
       // Disable runtime gravity feedforward in RAM without changing flash!
@@ -1716,7 +1710,7 @@ class TunerEngine extends EventEmitter {
       await this._writeSym("s_pitch_g_offset", 0.0, true);
 
       for (let i = 0; i < plan.length; i++) {
-        if (this.estopActive || this.activeTask.abort) throw new Error("扫角被急停或用户取消");
+        if (this.activeTask.abort) throw new Error("扫角已被用户取消");
         const step = plan[i];
         this.activeTask.phase = `${step.dir.toUpperCase()} ${step.deg.toFixed(1)}° (${i + 1}/${plan.length})`;
         this.activeTask.progress = (i + 0.5) / plan.length;
@@ -1725,7 +1719,7 @@ class TunerEngine extends EventEmitter {
         const curCmd = await this._readSym("gimbal_cmd_send.pitch");
         const nRamp = Math.max(1, Math.ceil(Math.abs(step.deg - curCmd) / 0.8));
         for (let r = 1; r <= nRamp; r++) {
-          if (this.estopActive || this.activeTask.abort) throw new Error("扫角被中止");
+          if (this.activeTask.abort) throw new Error("扫角被中止");
           const p = curCmd + ((step.deg - curCmd) * r) / nRamp;
           await this._writeSym("gimbal_cmd_send.pitch", p, false);
           await sleep(25);
@@ -1736,7 +1730,7 @@ class TunerEngine extends EventEmitter {
         const samples = [];
         const t0 = Date.now();
         while (Date.now() - t0 < sampleMs) {
-          if (this.estopActive || this.activeTask.abort) throw new Error("扫角被中止");
+          if (this.activeTask.abort) throw new Error("扫角被中止");
           const snap = await this.freshPoll();
           const curMode = snap.raw["gimbal_cmd_recv.gimbal_mode"];
           if (curMode === 0) throw new Error("扫角中途遥控器掉入 ZERO_FORCE，中止标定");
@@ -1744,12 +1738,12 @@ class TunerEngine extends EventEmitter {
           const temp = snap.raw["pitchMotor.t_rotor"] ?? 0;
           const theta = snap.raw["gimbal_dbg_imu_pitch_deg"] ?? snap.raw["dmImu.pitch"];
           if (Math.abs(trq) > maxTorqueNm) {
-            await this.setEstop(true);
-            throw new Error(`Pitch 力矩 (${trq.toFixed(2)} Nm) 超过安全限值 ${maxTorqueNm} Nm，已触发急停！`);
+            this.activeTask.abort = true;
+            throw new Error(`Pitch 力矩 (${trq.toFixed(2)} Nm) 超过安全限值 ${maxTorqueNm} Nm，已中止标定，请立即使用遥控器失能！`);
           }
           if (temp > 85) {
-            await this.setEstop(true);
-            throw new Error(`Pitch 转子温度 (${temp.toFixed(1)} °C) 过热 > 85 °C，已触发急停！`);
+            this.activeTask.abort = true;
+            throw new Error(`Pitch 转子温度 (${temp.toFixed(1)} °C) 过热 > 85 °C，已中止标定，请立即使用遥控器失能！`);
           }
           samples.push({ thetaDeg: theta, torqueNm: trq, errDeg: snap.raw["gimbal_dbg_pitch_err_deg"] ?? 0 });
           await sleep(30);
@@ -1886,7 +1880,7 @@ class TunerEngine extends EventEmitter {
       await this._writeSym("g_tau_arm_sweep_en", 0, false).catch(() => {});
 
       for (let i = 0; i < plan.length; i++) {
-        if (this.estopActive || this.activeTask.abort) throw new Error("TAU_ARM 扫高被中止");
+        if (this.activeTask.abort) throw new Error("TAU_ARM 扫高被中止");
         const step = plan[i];
         this.activeTask.phase = `${step.dir.toUpperCase()} z=${step.z.toFixed(3)} m (${i + 1}/${plan.length})`;
         this.activeTask.progress = (i + 0.5) / plan.length;
@@ -1895,7 +1889,7 @@ class TunerEngine extends EventEmitter {
         let curZ = await this._readSym("s_z_t");
         const nRamp = Math.max(1, Math.ceil(Math.abs(step.z - curZ) / 0.0015));
         for (let r = 1; r <= nRamp; r++) {
-          if (this.estopActive || this.activeTask.abort) throw new Error("TAU_ARM 扫高被中止");
+          if (this.activeTask.abort) throw new Error("TAU_ARM 扫高被中止");
           await this._writeSym("s_z_t", curZ + ((step.z - curZ) * r) / nRamp, false);
           await sleep(25);
         }
@@ -1904,18 +1898,18 @@ class TunerEngine extends EventEmitter {
         const win = [];
         const t0 = Date.now();
         while (Date.now() - t0 < sampleMs) {
-          if (this.estopActive || this.activeTask.abort) throw new Error("TAU_ARM 扫高被中止");
+          if (this.activeTask.abort) throw new Error("TAU_ARM 扫高被中止");
           const snap = await this.freshPoll();
           const r = snap.raw;
           if (r["s_state"] !== 1) throw new Error(`扫高途中 s_state=${r["s_state"]} 退出 ACTIVE，中止！`);
           if (Math.abs(r["s_in.theta"]) > 0.35 || Math.abs(r["s_in.phi"]) > 0.35) {
-            await this.setEstop(true);
-            throw new Error(`姿态倾斜过大 (theta=${r["s_in.theta"].toFixed(2)}, phi=${r["s_in.phi"].toFixed(2)} rad)，已急停！`);
+            this.activeTask.abort = true;
+            throw new Error(`姿态倾斜过大 (theta=${r["s_in.theta"].toFixed(2)}, phi=${r["s_in.phi"].toFixed(2)} rad)，已中止标定，请立即使用遥控器失能！`);
           }
           for (let l = 0; l < 4; l++) {
             if ((r[`s_in.t_rotor[${l}]`] || 0) > 85) {
-              await this.setEstop(true);
-              throw new Error(`${LEG_NAMES[l]} 电机温度过高 > 85°C，已急停！`);
+              this.activeTask.abort = true;
+              throw new Error(`${LEG_NAMES[l]} 电机温度过高 > 85°C，已中止标定，请立即使用遥控器失能！`);
             }
           }
           win.push(r);

@@ -971,12 +971,6 @@ function renderStatus(st) {
     showBanner(idMatch ? idMatch.reason : tl("ELF 与板载固件签名不一致，禁止写参数！请先一键编译+烧录。", "ELF mismatches target firmware signature! Build & Flash first."), "error");
   }
 
-  const esBtn = $("btnEstop");
-  esBtn.classList.toggle("active", Boolean(st.estopActive));
-  esBtn.innerHTML = st.estopActive
-    ? `<span class="estop-dot"></span> ${tl("已急停 · 点击解除", "E-STOP ACTIVE · Click to Release")}`
-    : `<span class="estop-dot"></span> ${t("top.estop")}`;
-
   $("sideTaskState").textContent = st.activeTask ? st.activeTask.phase : t("side.idle");
   $("sideProgressBar").style.width = `${Math.round((st.activeTask?.progress || 0) * 100)}%`;
 
@@ -2231,7 +2225,7 @@ $("selBoard").onchange = async (e) => {
     showToast("已切换目标板视图", `${e.target.value}（仅切换界面与遥测视图；固件可用【切换宏 + 编译并烧录】自动调用 VS Code 编译，或先在 VS Code / EmberProbe 编译后再【烧录 build/Debug 当前 ELF】）`, "ok", 3600);
   } catch (err) { toastError(err); }
 };
-// Connect / Disconnect / E-Stop
+// Connect / Disconnect
 $("btnConnect").onclick = () => runWithToolchainGate({
   mode: "observe",
   btn: $("btnConnect"),
@@ -2253,18 +2247,6 @@ $("btnDisconnect").onclick = () => withBusy($("btnDisconnect"), "⏳ 断开中..
   await rpc("disconnect");
   renderStatus(await rpc("status.get"));
   showToast("SWD 已断开", "", "info", 2200);
-});
-$("btnEstop").onclick = async () => {
-  try {
-    const res = await rpc("estop.set", { enable: !state.status?.estopActive });
-    showToast(res.active ? "急停已激活！" : "已解除软件急停", res.active ? "目标强制进入 ZERO_FORCE" : "可恢复调试", res.active ? "err" : "ok");
-  } catch (e) { toastError(e); }
-};
-window.addEventListener("keydown", (e) => {
-  if (e.code === "Space" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
-    e.preventDefault();
-    $("btnEstop").click();
-  }
 });
 
 // Build & Flash (compile runs through VS Code STM32Cube cube-cmake)

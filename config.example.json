@@ -6,7 +6,7 @@
   "armReadelfExe": "C:\\Toolchain\\arm-none-eabi-14.3\\bin\\arm-none-eabi-readelf.exe",
   "cmakeExe": "C:\\Toolchain\\Cmake-4.0.1\\cmake-4.0.1-windows-x86_64\\bin\\cmake.exe",
   "ninjaDir": "C:\\Toolchain\\ninja",
-  "elfPath": "D:\\Common_Project\\suspension_infantry\\build\\Debug\\basic_framework.elf.elf",
+  "elfPath": "D:\\Common_Project\\suspension_infantry\\build\\Debug\\basic_framework.elf",
   "desktopTools": {
     "dmTool": "C:\\Users\\asus\\Desktop\\DMTool-2.2.4.0.exe",
     "dmToolLegacy": "C:\\Users\\asus\\Desktop\\DMTool v2.1.5.3.exe",
