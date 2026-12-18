@@ -257,6 +257,7 @@ function createServer({ engine, onShutdownRequest = null }) {
   async function handleRpc(method, params = {}) {
     switch (method) {
       case "status.get":
+        engine.checkElfFileChanged(false);
         return { ...engine.getStatus(), serialOpen: serial.portOpen, latestImu: serial.latestImu };
 
       case "probes.list":
@@ -663,6 +664,7 @@ if (require.main === module) {
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    setTimeout(() => process.exit(0), 2500).unref();
     await ctx.dispose();
     process.exit(0);
   };

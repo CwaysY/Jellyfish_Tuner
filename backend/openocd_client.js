@@ -106,6 +106,7 @@ function _runPowerShell(script, timeoutMs = PNP_QUERY_TIMEOUT_MS) {
         encoding: "utf8",
         timeout: timeoutMs,
         windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
         maxBuffer: 16 * 1024 * 1024,
       }) || "");
     } catch (e) {

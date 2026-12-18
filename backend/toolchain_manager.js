@@ -192,7 +192,7 @@ function readWindowsRegistryPathSync() {
     const out = execFileSync(
       "powershell.exe",
       ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript],
-      { encoding: "utf8", timeout: 4000, windowsHide: true }
+      { encoding: "utf8", timeout: 4000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }
     ).trim();
     const parsed = JSON.parse(out);
     return {

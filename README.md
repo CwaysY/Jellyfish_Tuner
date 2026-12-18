@@ -88,7 +88,7 @@
   ```
 - 已安装环境下，可在上位机【GitHub / 源码管理】页登录 GitHub 后点击 **⬇ 下拉 Host_Win 并自动重启上位机**：后台会自动 `git pull`，清理旧启动器/旧 Edge 窗口，必要时重编 `JellyfishTuner.exe` 与 `bin\serial_bridge.exe`，然后重新启动；过程记录在 `logs\update.log`。更新前若上位机目录有未提交修改，可勾选“更新前自动 Stash”。
 - **在线检查/下拉更新仅适用于 `git clone` 部署的目录（目录内必须有 `.git`）**。通过 GitHub 页面 **Code → Download ZIP** 解压得到的目录不是 Git 仓库，点击检查/下拉更新会提示“当前上位机目录是 ZIP 解压版本（没有 .git 目录）”；ZIP 用户请直接重新下载最新 ZIP 覆盖替换（保留 `data\config.json`、`data\edge_profile` 等本机文件），或改用上面的 `git clone` 方式重新部署。
-- 上位机当前版本号显示在左下角 **“上位机版本”**（格式如 `v0.4.9`）；如果当前目录可用 Git 检查更新，版本号后会追加“最新”或“有更新 ↓N”。
+- 上位机当前版本号显示在左下角 **“上位机版本”**（格式如 `v0.4.10`）；如果当前目录可用 Git 检查更新，版本号后会追加“最新”或“有更新 ↓N”。
 - 主要文件：
   - `JellyfishTuner.exe`：窗口启动器（本地由 `bin\launcher.cs` 编译）；
   - `bin\node\node.exe`：内置便携版 Node.js 运行时；

@@ -32,6 +32,7 @@ const state = {
   scopeHistory: [], // { ts, ch: { ...all evaluated channel ids... } }
   stagedMacros: {}, // macroName -> value ready for C code patch
   lastDisconnectReason: null,
+  lastIdentityAlertKey: null,
   commFailCount: 0,
   pcCommFailCount: 0,
   commAutoRunning: false,
@@ -157,8 +158,12 @@ function redrawAllCharts() {
   if (state.swLegTable || state.status?.workspaceConfig?.legTable) {
     drawLegTableChart(state.swLegTable || state.status.workspaceConfig.legTable);
   }
-  if (state.pitchGravityResult) drawPitchGravityChart(state.pitchGravityResult);
-  if (state.tauArmResult) drawTauArmChart(state.tauArmResult);
+  if (state.pitchGravityResult && !$("cardPitchGravityCalib")?.classList.contains("hidden")) {
+    drawPitchGravityChart(state.pitchGravityResult);
+  }
+  if (state.tauArmResult && !$("cardTauArmCalib")?.classList.contains("hidden")) {
+    drawTauArmChart(state.tauArmResult);
+  }
   if ($("tab-tuner")?.classList.contains("active")) drawScope();
 }
 
@@ -242,6 +247,7 @@ function applyLanguageChange(lang) {
     renderTunerGroups();
     renderScopePicker(true);
     renderPitchLimitCompare();
+    renderCalibBoardVisibility(state.board);
   }
   if (state.telem) renderTelemetry(state.telem);
   if (gitState.auth) renderGitAuthGate(gitState.auth);
@@ -502,8 +508,12 @@ document.querySelectorAll(".nav-item").forEach((btn) => {
       if (state.swLegTable || state.status?.workspaceConfig?.legTable) {
         drawLegTableChart(state.swLegTable || state.status.workspaceConfig.legTable);
       }
-      if (state.pitchGravityResult) drawPitchGravityChart(state.pitchGravityResult);
-      if (state.tauArmResult) drawTauArmChart(state.tauArmResult);
+      if (state.pitchGravityResult && !$("cardPitchGravityCalib")?.classList.contains("hidden")) {
+        drawPitchGravityChart(state.pitchGravityResult);
+      }
+      if (state.tauArmResult && !$("cardTauArmCalib")?.classList.contains("hidden")) {
+        drawTauArmChart(state.tauArmResult);
+      }
       renderScopePicker();
       drawScope();
     }, 30);
@@ -956,19 +966,43 @@ function renderStatus(st) {
   }
 
   const idMatch = st.identityMatch;
+  const flashSt = st.elfFlashStatus;
   const badgeId = $("badgeIdentity");
   if (!st.connected) {
-    badgeId.className = "pill pill-dim";
-    badgeId.textContent = tl("ELF 待核验", "ELF Pending");
-    showBanner(st.disconnectReason ? `${st.disconnectReason}${tl("（重新上电后请点击【连接 SWD】）", " (Click Connect SWD after power-on)")}` : "", st.disconnectReason ? "error" : "warn");
+    if (st.disconnectReason) {
+      badgeId.className = "pill pill-dim";
+      badgeId.textContent = tl("ELF 待核验", "ELF Pending");
+      showBanner(`${st.disconnectReason}${tl("（重新上电后请点击【连接 SWD】）", " (Click Connect SWD after power-on)")}`, "error");
+    } else if (flashSt && flashSt.stale) {
+      badgeId.className = "pill pill-warn";
+      badgeId.textContent = tl("ELF 待烧录", "ELF Outdated");
+      showBanner(flashSt.reason || tl("本地 ELF 已更新，与上次烧录固件不一致，请重新烧录。", "Local ELF updated since last flash; please re-flash."), "warn");
+      const alertKey = `stale:${st.elfInfo?.sha256 || ""}`;
+      if (state.lastIdentityAlertKey !== alertKey) {
+        state.lastIdentityAlertKey = alertKey;
+        showToast(tl("检测到固件已更新", "New Firmware Detected"), flashSt.reason || "", "warn", 5500);
+      }
+    } else {
+      badgeId.className = "pill pill-dim";
+      badgeId.textContent = tl("ELF 待核验", "ELF Pending");
+      showBanner("");
+      state.lastIdentityAlertKey = null;
+    }
   } else if (idMatch && idMatch.ok) {
     badgeId.className = "pill pill-ok";
     badgeId.textContent = `JFT1 ✓ ${st.mcuIdentity.carName}/${st.mcuIdentity.boardName}`;
     showBanner("");
+    state.lastIdentityAlertKey = null;
   } else {
     badgeId.className = "pill pill-err";
     badgeId.textContent = tl("ELF ✗ 不一致", "ELF ✗ Mismatch");
-    showBanner(idMatch ? idMatch.reason : tl("ELF 与板载固件签名不一致，禁止写参数！请先一键编译+烧录。", "ELF mismatches target firmware signature! Build & Flash first."), "error");
+    const reason = idMatch ? idMatch.reason : tl("ELF 与板载固件签名不一致，禁止写参数！请先一键编译+烧录。", "ELF mismatches target firmware signature! Build & Flash first.");
+    showBanner(reason, "error");
+    const alertKey = `mismatch:${st.elfInfo?.sha256 || "none"}:${st.mcuIdentity?.rawHex || "none"}`;
+    if (state.lastIdentityAlertKey !== alertKey) {
+      state.lastIdentityAlertKey = alertKey;
+      showToast(tl("固件不一致", "Firmware Mismatch"), reason, "err", 6500);
+    }
   }
 
   $("sideTaskState").textContent = st.activeTask ? st.activeTask.phase : t("side.idle");
@@ -976,7 +1010,8 @@ function renderStatus(st) {
 
   const elfId = st.elfInfo?.fwIdentity;
   const mcuId = st.mcuIdentity;
-  $("sideElfTag").textContent = elfId ? `${elfId.carName}/${elfId.boardName} ${elfId.time}` : "--";
+  const showShortSha = Boolean(st.elfInfo?.sha256 && ((idMatch && !idMatch.ok && idMatch.shaMatch === false) || flashSt?.stale));
+  $("sideElfTag").textContent = elfId ? `${elfId.carName}/${elfId.boardName} ${elfId.time}${showShortSha ? ` [${st.elfInfo.sha256.slice(0, 6)}]` : ""}` : "--";
   $("sideMcuTag").textContent = mcuId ? `${mcuId.carName}/${mcuId.boardName} ${mcuId.time}` : "--";
 
   $("identityDetail").innerHTML = `
@@ -985,6 +1020,7 @@ function renderStatus(st) {
     <span>${tl("ELF 编译时间", "ELF Build Time")}</span><strong>${elfId ? `${elfId.carName} / ${elfId.boardName} @ ${elfId.date} ${elfId.time}` : tl("无 JFT1 签名", "No JFT1 signature")}</strong>
     <span>${tl("MCU 片内签名", "MCU Signature")}</span><strong>${mcuId ? `${mcuId.carName} / ${mcuId.boardName} @ ${mcuId.date} ${mcuId.time}` : (st.connected ? tl("未检测到 JFT1 签名", "JFT1 not detected") : tl("未连接", "Disconnected"))}</strong>
     <span>ELF SHA256</span><strong>${st.elfInfo?.sha256?.slice(0, 18) || "--"}... (${st.elfInfo?.symbolCount || 0} ${tl("符号", "syms")})</strong>
+    <span>${tl("上次烧录 SHA256", "Last Flashed SHA256")}</span><strong>${flashSt?.lastFlashedSha256 ? `${flashSt.lastFlashedSha256.slice(0, 18)}...${flashSt.stale ? tl(" (已过期)", " (stale)") : ""}` : "--"}</strong>
     <span>${tl("残留 OpenOCD", "Stale OpenOCD")}</span><strong>${(st.openocdProcesses || []).length} ${tl("个外部进程", "proc(s)")}</strong>
   `;
 
@@ -993,22 +1029,32 @@ function renderStatus(st) {
   renderTunerGroups();
   renderScopePicker();
   renderPitchLimitCompare();
-  const activeBoard = st.mcuIdentity?.boardName || state.board;
+  const activeBoard = (st.connected && st.mcuIdentity?.boardName) ? st.mcuIdentity.boardName : state.board;
+  renderCalibBoardVisibility(activeBoard);
   if (!state.telem) {
     renderStandbyGauges(activeBoard);
   }
   renderMotorStatus(activeBoard, state.telem?.motors || null, state.telem?.canEsr || null);
   syncGimbalMotorTypeChangeFeedback(st);
-  if (st.workspaceConfig?.legTable?.length && !state.swLegTable) {
-    drawLegTableChart(st.workspaceConfig.legTable);
-    renderLegTableText(st.workspaceConfig.legTable);
+  const legN = st.workspaceConfig?.legTable?.length;
+  if (legN) {
+    if ($("taSteps")) $("taSteps").textContent = String(legN);
+    if (!state.swLegTable) {
+      drawLegTableChart(st.workspaceConfig.legTable);
+      renderLegTableText(st.workspaceConfig.legTable);
+    }
   }
   // Auto-seed pitch gravity bounds from robot_param.h
   const defs = st.workspaceConfig?.defines;
   if (defs && Number.isFinite(defs.PITCH_MIN_ANGLE) && Number.isFinite(defs.PITCH_MAX_ANGLE)) {
-    if ($("pgMin").dataset.touched !== "1") $("pgMin").value = (defs.PITCH_MIN_ANGLE + 2).toFixed(1);
-    if ($("pgMax").dataset.touched !== "1") $("pgMax").value = (defs.PITCH_MAX_ANGLE - 2).toFixed(1);
+    const pgMargin = defs.PITCH_MAX_ANGLE - defs.PITCH_MIN_ANGLE > 12 ? 4 : 2;
+    if ($("pgMin").dataset.touched !== "1") $("pgMin").value = (defs.PITCH_MIN_ANGLE + pgMargin).toFixed(1);
+    if ($("pgMax").dataset.touched !== "1") $("pgMax").value = (defs.PITCH_MAX_ANGLE - pgMargin).toFixed(1);
     if (defs.LEG_MASS && $("taMass").dataset.touched !== "1") $("taMass").value = defs.LEG_MASS;
+    if ($("taSpeed") && $("taSpeed").dataset.touched !== "1" && Number.isFinite(defs.CHASSIS_H_MIN) && Number.isFinite(defs.CHASSIS_H_HIGH)) {
+      const spanM = Math.max(0.02, defs.CHASSIS_H_HIGH - defs.CHASSIS_H_MIN - 0.006);
+      $("taSpeed").value = String(Math.round(Math.max(14, Math.min(28, spanM * 200))));
+    }
   }
   syncManagedButtons();
   const board = String(st.mcuIdentity?.boardName || st.elfInfo?.boardName || "").toUpperCase();
@@ -2117,7 +2163,7 @@ function drawPitchGravityChart(fit) {
   ctx.beginPath();
   for (let i = 0; i <= 80; i++) {
     const th = thMin + ((thMax - thMin) * i) / 80;
-    const pred = fit.offset + fit.sign * fit.k_g * Math.cos(((th + fit.cg_deg) * Math.PI) / 180);
+    const pred = fit.offset + fit.sign * fit.k_g * Math.cos(((th - fit.cg_deg) * Math.PI) / 180);
     const x = toX(th), y = toY(pred);
     if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
   }
@@ -2142,7 +2188,13 @@ function drawTauArmChart(res) {
   const { ctx, w, h } = setupCanvasHiDpi(cvs);
   drawGrid(ctx, w, h);
   const pad = 34;
-  const allVals = res.tauArmTables.flat();
+  const curveVals = res.tauArmTables.flat().filter(Number.isFinite);
+  const cMin = Math.min(...curveVals);
+  const cMax = Math.max(...curveVals);
+  const dotVals = (res.diagnostics || [])
+    .flatMap((d) => (d?.pts || []).map((p) => p.tauArm))
+    .filter((v) => Number.isFinite(v) && v >= cMin - 0.8 && v <= cMax + 0.8);
+  const allVals = dotVals.length ? [...curveVals, ...dotVals] : curveVals;
   const qMin = Math.min(...legTable.map((r) => r.hip));
   const qMax = Math.max(...legTable.map((r) => r.hip));
   const yMin = Math.min(...allVals) - 0.1;
@@ -2152,19 +2204,44 @@ function drawTauArmChart(res) {
   const legColors = ["#ff1e38", "#38bdf8", "#4ade80", "#d6a04b"];
   const legNames = ["LF", "LB", "RB", "RF"];
 
+  // Draw raw paired bin midpoints behind the smooth fitted curves for visual verification.
+  (res.diagnostics || []).forEach((diag, li) => {
+    if (!diag?.pts?.length) return;
+    ctx.fillStyle = legColors[li];
+    ctx.globalAlpha = 0.45;
+    for (const p of diag.pts) {
+      if (!Number.isFinite(p.q) || !Number.isFinite(p.tauArm)) continue;
+      if (p.tauArm < yMin - 0.05 || p.tauArm > yMax + 0.05) continue;
+      ctx.beginPath();
+      ctx.arc(toX(p.q), toY(p.tauArm), 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  ctx.globalAlpha = 1;
+
   ctx.font = getCanvasMonoFont(12);
   res.tauArmTables.forEach((arr, li) => {
+    const diag = res.diagnostics?.[li];
+    const covLo = Number.isFinite(diag?.qCoveredMin) ? diag.qCoveredMin - 1e-6 : -Infinity;
+    const covHi = Number.isFinite(diag?.qCoveredMax) ? diag.qCoveredMax + 1e-6 : Infinity;
     ctx.strokeStyle = legColors[li];
     ctx.lineWidth = 2;
-    ctx.beginPath();
-    arr.forEach((val, idx) => {
-      const x = toX(legTable[idx].hip), y = toY(val);
-      if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
+    for (let idx = 0; idx < arr.length - 1; idx++) {
+      const q0 = legTable[idx].hip, q1 = legTable[idx + 1].hip;
+      const inCov = q0 >= covLo && q0 <= covHi && q1 >= covLo && q1 <= covHi;
+      ctx.setLineDash(inCov ? [] : [4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(toX(q0), toY(arr[idx]));
+      ctx.lineTo(toX(q1), toY(arr[idx + 1]));
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
     ctx.fillStyle = legColors[li];
     ctx.fillText(legNames[li], pad + li * 42, 15);
   });
+  ctx.fillStyle = "rgba(226,232,240,0.72)";
+  ctx.fillText(`tau_arm ∈ [${yMin.toFixed(2)}, ${yMax.toFixed(2)}] Nm   (点=配对分箱 实线=拟合 虚线=外推)`, pad + 178, 15);
+  ctx.fillText(`q ∈ [${qMin.toFixed(2)}, ${qMax.toFixed(2)}] rad`, pad, h - 8);
 }
 
 // ==================== Event Bindings ====================
@@ -2512,7 +2589,7 @@ $("btnSaveLegTable").onclick = () => {
 };
 
 // Auto Calibration
-["pgMin", "pgMax", "taMass"].forEach((id) => $(id).addEventListener("input", () => { $(id).dataset.touched = "1"; }));
+["pgMin", "pgMax", "taMass", "taSpeed"].forEach((id) => $(id)?.addEventListener("input", () => { $(id).dataset.touched = "1"; }));
 
 $("btnAbortTask").onclick = () => withBusy($("btnAbortTask"), "⏳ 中止中...", "中止当前标定任务", async () => {
   await rpc("calib.abort");
@@ -2530,12 +2607,15 @@ $("btnRunPitchGravity").onclick = () => withBusy($("btnRunPitchGravity"), "⏳ �
   });
   state.pitchGravityResult = fit;
   drawPitchGravityChart(fit);
+  const modeNote = fit.rawStreamCount
+    ? `，${fit.cycles} 轮连续慢扫 ${Number(fit.sweepSpeedDegS).toFixed(1)}°/s，原始 ${fit.rawStreamCount} 帧`
+    : "";
   $("pitchGravityResult").textContent =
-    `拟合完成 (${fit.totalCount} 点, ${fit.pairedCount} 组双向消迟滞配对)\n` +
+    `拟合完成 (${fit.totalCount} 点, ${fit.pairedCount} 组双向消迟滞配对${modeNote})\n` +
     `---------------------------------------------\n` +
     `k_g    = ${fit.k_g.toFixed(4)} Nm   (原: ${fit.origParams.k_g.toFixed(4)})\n` +
     `cg_deg = ${fit.cg_deg.toFixed(2)} °     (原: ${fit.origParams.cg_deg.toFixed(2)})\n` +
-    `offset = ${fit.offset.toFixed(4)} Nm  (原: ${fit.origParams.offset.toFixed(4)})\n` +
+    `offset = ${fit.offset.toFixed(4)} Nm  (原: ${fit.origParams.offset.toFixed(4)})${fit.fitOffset ? "" : " [固定 0，两参数]"}\n` +
     `sign   = ${fit.sign}\n` +
     `---------------------------------------------\n` +
     `拟合优度 R²     = ${fit.r2.toFixed(5)}\n` +
@@ -2566,43 +2646,124 @@ $("btnSavePitchGravityCode").onclick = () => {
   });
 };
 
-$("btnRunTauArm").onclick = () => withBusy($("btnRunTauArm"), "⏳ 扫高中...", "底盘四腿双向扫高辨识", async () => {
-  $("tauArmResult").textContent = "正在执行底盘四腿双向扫高，请确保地面平整、拨轮回中...";
+$("btnRunTauArm").onclick = () => withBusy($("btnRunTauArm"), "⏳ 连续扫高中...", "底盘四腿连续双向扫高辨识", async () => {
+  const speedMmS = Number($("taSpeed")?.value || 18);
+  const cycles = Number($("taCycles")?.value || 3);
+  $("tauArmResult").textContent = `正在执行底盘四腿 ${cycles} 轮连续双向扫高 (${speedMmS} mm/s)，请确保地面平整、拨轮回中...`;
   const res = await rpc("calib.chassisTauArm.start", {
     massKg: Number($("taMass").value),
-    numSteps: Number($("taSteps").value),
     settleMs: Number($("taSettle").value),
+    speedMmS,
+    cycles,
   });
   state.tauArmResult = res;
   drawTauArmChart(res);
+  const modeNote = res.sweepMode === "continuous"
+    ? `, 连续 ${res.cycles} 轮 @ ${res.sweepSpeedMmS} mm/s, 原始 ${res.rawStreamCount} 帧${res.sampleRateHz ? ` (~${res.sampleRateHz} Hz)` : ""}`
+    : `, ${res.stepRecords.length} 组采样`;
+  const kvNote = (Number.isFinite(res.origKv) && Number.isFinite(res.sweepKv) && res.sweepKv > res.origKv + 0.05)
+    ? `, s_Kv ${res.origKv.toFixed(1)}→${res.sweepKv.toFixed(1)}`
+    : "";
+  const covWarns = [];
+  let totStall = 0, totRev = 0, totFast = 0, totOut = 0;
+  const diagLines = res.diagnostics.map((d) => {
+    const covPct = Number.isFinite(d.coveredPct) ? d.coveredPct : 100;
+    const uHiS = d.uncoveredHighStance ?? d.uncoveredLow ?? 0;
+    const uLoS = d.uncoveredLowStance ?? d.uncoveredHigh ?? 0;
+    const gapParts = [];
+    if (uHiS > 0) gapParts.push(`高位 ${uHiS} 点`);
+    if (uLoS > 0) gapParts.push(`低位 ${uLoS} 点`);
+    const gapNote = gapParts.length ? ` | ⚠ 覆盖 ${covPct.toFixed(0)}% (未覆盖${gapParts.join("/")}，已线性外推)` : ` | 覆盖 ${covPct.toFixed(0)}%`;
+    if (covPct < 90 && gapParts.length) covWarns.push(`${d.name} 未覆盖${gapParts.join("/")}`);
+    if (d.unpairedFallback) covWarns.push(`${d.name} 双向重叠不足，已退化为单向合并`);
+    const hystVal = Number.isFinite(d.medHystNm) ? d.medHystNm : d.maxHystNm;
+    const hystStr = d.unpairedFallback ? "n/a" : `±${hystVal.toFixed(3)} Nm`;
+    const binStr = Number.isFinite(d.pairedBins) ? ` | ${d.pairedBins} 箱` : "";
+    const rmseStr = Number.isFinite(d.fitRmseNm) ? ` | RMSE=${d.fitRmseNm.toFixed(3)}` : "";
+    totStall += d.stalledRejected || 0;
+    totRev += d.reverseRejected || 0;
+    totFast += d.fastRejected || 0;
+    totOut += d.outlierBinsRejected || 0;
+    return `${d.name}: q=[${d.qCoveredMin.toFixed(3)}, ${d.qCoveredMax.toFixed(3)}]${binStr} | 迟滞=${hystStr}${rmseStr} | tau_arm=[${d.row[0].toFixed(3)} .. ${d.row[d.row.length - 1].toFixed(3)}]${gapNote}`;
+  });
+  const filterNote = (totStall + totRev + totFast + totOut > 0)
+    ? `\n已自动剔除: 停滞 ${totStall} 帧 / 反向 ${totRev} 帧 / 弹跳尖峰 ${totFast} 帧 / 异常箱 ${totOut} 个`
+    : "";
+  const allWarns = [...(res.warnings || [])];
+  if (covWarns.length) allWarns.push(`覆盖率 < 90%（${covWarns.join("；")}），写入前请确认末端虚线外推趋势合理。`);
   $("tauArmResult").textContent =
-    `四腿分腿 TAU_ARM_TABLE 辨识完成 (M=${res.legMass} kg, ${res.stepRecords.length} 组采样)\n` +
-    res.diagnostics.map((d) =>
-      `${d.name}: q=[${d.qCoveredMin.toFixed(3)}, ${d.qCoveredMax.toFixed(3)}] rad | 最大单程迟滞=±${d.maxHystNm.toFixed(3)} Nm | tau_arm=[${d.row[0].toFixed(3)} .. ${d.row[d.row.length - 1].toFixed(3)}]`
-    ).join("\n");
+    `四腿分腿 TAU_ARM_TABLE 辨识完成 (M=${res.legMass} kg${modeNote}${kvNote})\n` +
+    diagLines.join("\n") + filterNote +
+    (allWarns.length ? "\n" + allWarns.map((w) => `⚠ ${w}`).join("\n") : "");
   syncManagedButtons();
-  showToast("TAU_ARM_TABLE 辨识完成", "4x25 分腿曲线已绘制，可预览写入代码", "ok", 5000);
+  showToast("TAU_ARM_TABLE 辨识完成", allWarns.length ? "4x25 曲线已绘制（存在覆盖/零位提醒，请先核对）" : "4x25 分腿曲线已绘制，可预览写入代码", allWarns.length ? "warn" : "ok", 5500);
 });
 $("btnSaveTauArmCode").onclick = () => {
   if (!state.tauArmResult) return;
-  openDiffModal("写入 4x25 分腿 TAU_ARM_TABLE 到 chassis_leg.c", { tauArmTable: state.tauArmResult.tauArmTables });
+  const lowCov = (state.tauArmResult.diagnostics || []).some((d) => Number.isFinite(d.coveredPct) && d.coveredPct < 90);
+  const title = lowCov
+    ? "写入 4x25 分腿 TAU_ARM_TABLE 到 chassis_leg.c（⚠ 部分腿覆盖 < 90%，末端为线性外推）"
+    : "写入 4x25 分腿 TAU_ARM_TABLE 到 chassis_leg.c";
+  openDiffModal(title, { tauArmTable: state.tauArmResult.tauArmTables });
 };
 
+function getActiveCalibBoard(st = state.status) {
+  return (st?.connected && st?.mcuIdentity?.boardName)
+    ? st.mcuIdentity.boardName
+    : (st?.config?.activeBoard || state.board || "GIMBAL");
+}
+
+function renderCalibBoardVisibility(board = getActiveCalibBoard()) {
+  const cardPg = $("cardPitchGravityCalib");
+  const cardTa = $("cardTauArmCalib");
+  const showPg = board !== "CHASSIS";
+  const showTa = board !== "GIMBAL";
+  const pgWasHidden = cardPg?.classList.contains("hidden");
+  const taWasHidden = cardTa?.classList.contains("hidden");
+  cardPg?.classList.toggle("hidden", !showPg);
+  cardTa?.classList.toggle("hidden", !showTa);
+
+  const titleEl = $("calibHeaderTitle");
+  const descEl = $("calibHeaderDesc");
+  if (titleEl && descEl) {
+    if (showPg && !showTa) {
+      titleEl.textContent = tl("云台双向自动扫角辨识", "Gimbal Bidirectional Angle Sweep");
+      descEl.textContent = tl("上行+下行成对消迟滞（库仑摩擦对消），自动拟合云台 Pitch 重力前馈参数", "Up + Down paired sweep cancels Coulomb hysteresis to fit Gimbal Pitch gravity feedforward parameters");
+    } else if (showTa && !showPg) {
+      titleEl.textContent = tl("底盘双向自动扫高辨识", "Chassis Bidirectional Height Sweep");
+      descEl.textContent = tl("上行+下行按实测 q 消迟滞（库仑摩擦对消），自动辨识底盘四腿分腿 TAU_ARM 表", "Up + Down actual-q paired sweep cancels Coulomb hysteresis to identify Chassis 4-leg TAU_ARM tables");
+    } else {
+      titleEl.textContent = t("calib.title");
+      descEl.textContent = t("calib.desc");
+    }
+  }
+
+  if ((pgWasHidden && showPg && state.pitchGravityResult) || (taWasHidden && showTa && state.tauArmResult)) {
+    requestAnimationFrame(() => {
+      if (pgWasHidden && showPg && state.pitchGravityResult) drawPitchGravityChart(state.pitchGravityResult);
+      if (taWasHidden && showTa && state.tauArmResult) drawTauArmChart(state.tauArmResult);
+    });
+  }
+}
+
 $("btnExportCalibCsv").onclick = () => withBusy($("btnExportCalibCsv"), "⏳ 导出中...", "导出标定样本 CSV", async () => {
-  if (state.pitchGravityResult?.rawPoints?.length) {
+  const board = getActiveCalibBoard();
+  const allowPg = board !== "CHASSIS";
+  const allowTa = board !== "GIMBAL";
+  if (allowPg && state.pitchGravityResult?.rawPoints?.length) {
     const hdr = "dir,targetDeg,thetaDeg,torqueNm,stdTauNm,errDeg";
     const rows = state.pitchGravityResult.rawPoints.map((p) => `${p.dir},${p.targetDeg},${p.thetaDeg},${p.torqueNm},${p.stdTauNm},${p.errDeg}`);
     const r = await rpc("export.csv", { filename: "pitch_gravity", csv: [hdr, ...rows].join("\n") });
     appendLog(`已导出 CSV: ${r.path}`);
     showToast("CSV 导出成功", r.path, "ok");
-  } else if (state.tauArmResult?.stepRecords?.length) {
+  } else if (allowTa && state.tauArmResult?.stepRecords?.length) {
     const hdr = "dir,targetZ,zActual,theta,phi,q0,q1,q2,q3,arm0,arm1,arm2,arm3";
-    const rows = state.tauArmResult.stepRecords.map((s) => `${s.dir},${s.targetZ},${s.zActual},${s.theta},${s.phi},${s.legs.map((l) => l.q).join(",")},${s.legs.map((l) => l.tauArm).join(",")}`);
+    const rows = state.tauArmResult.stepRecords.map((s) => `${s.dir},${s.targetZ},${s.zActual},${s.theta},${s.phi},${s.legs.map((l) => (Number.isFinite(l.q) ? l.q : "")).join(",")},${s.legs.map((l) => (Number.isFinite(l.tauArm) ? l.tauArm : "")).join(",")}`);
     const r = await rpc("export.csv", { filename: "tau_arm", csv: [hdr, ...rows].join("\n") });
     appendLog(`已导出 CSV: ${r.path}`);
     showToast("CSV 导出成功", r.path, "ok");
   } else {
-    throw new Error("当前没有可导出的标定采样数据");
+    throw new Error("当前板卡没有可导出的标定采样数据");
   }
 });
 
@@ -4100,12 +4261,24 @@ $("btnResetSettings")?.addEventListener("click", () => {
     initSystemFonts();
     syncSettingsModalState();
     syncUpdateControlsLabel();
+    renderCalibBoardVisibility(state.board);
     renderStatus(await rpc("status.get"));
     refreshToolchainStatus().catch(() => {});
     await refreshBackups();
     await refreshComList();
     await refreshGitAuth().catch(() => {});
     startEvents();
+    let focusSyncTimer = null;
+    const syncOnWindowFocus = () => {
+      if (document.visibilityState === "hidden") return;
+      if (focusSyncTimer) clearTimeout(focusSyncTimer);
+      focusSyncTimer = setTimeout(async () => {
+        focusSyncTimer = null;
+        try { renderStatus(await rpc("status.get")); } catch {}
+      }, 150);
+    };
+    window.addEventListener("focus", syncOnWindowFocus);
+    document.addEventListener("visibilitychange", syncOnWindowFocus);
   } catch (e) {
     appendLog(`初始化异常: ${e.message}`, "error");
   }

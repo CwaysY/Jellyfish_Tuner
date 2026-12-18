@@ -39,29 +39,110 @@ async function main() {
   }
 
   console.log("=== 2. Pure Math & Protocol Unit Tests ===");
-  // Cosine fit with +/-0.18 Nm Coulomb hysteresis
-  const pts = [];
+  // Cosine fit with +/-0.18 Nm Coulomb hysteresis (matches gimbal.c cos(theta - cg_deg))
+  const pts2 = [];
   const trueKg = 1.65, trueCg = 14.5, trueOff = 0.08, trueSign = -1;
   for (let th = -28; th <= 6; th += 2) {
-    const base = trueOff + trueSign * trueKg * Math.cos(((th + trueCg) * Math.PI) / 180);
-    pts.push({ targetDeg: th, dir: "up", thetaDeg: th, torqueNm: base + 0.18 });
-    pts.push({ targetDeg: th, dir: "dn", thetaDeg: th, torqueNm: base - 0.18 });
+    const base = trueSign * trueKg * Math.cos(((th - trueCg) * Math.PI) / 180);
+    pts2.push({ targetDeg: th, dir: "up", thetaDeg: th, torqueNm: base + 0.18 });
+    pts2.push({ targetDeg: th, dir: "dn", thetaDeg: th, torqueNm: base - 0.18 });
   }
-  const fit = cal.fitCosineModel(pts, -1);
-  assert(Math.abs(fit.k_g - trueKg) < 1e-4, `k_g mismatch: ${fit.k_g}`);
-  assert(Math.abs(fit.cg_deg - trueCg) < 1e-3, `cg_deg mismatch: ${fit.cg_deg}`);
-  assert(Math.abs(fit.offset - trueOff) < 1e-4, `offset mismatch: ${fit.offset}`);
-  assert(fit.r2 > 0.99999, `R2 too low: ${fit.r2}`);
+  const fit = cal.fitCosineModel(pts2, -1);
+  assert.strictEqual(fit.fitOffset, false);
+  assert.strictEqual(fit.offset, 0);
+  assert(Math.abs(fit.k_g - trueKg) < 1e-4, `2p k_g mismatch: ${fit.k_g}`);
+  assert(Math.abs(fit.cg_deg - trueCg) < 1e-3, `2p cg_deg mismatch: ${fit.cg_deg}`);
+  assert(fit.r2 > 0.99999, `2p R2 too low: ${fit.r2}`);
   assert(Math.abs(fit.meanHystNm - 0.18) < 1e-4, `hyst mismatch: ${fit.meanHystNm}`);
-  console.log(`  OK fitCosineModel: k_g=${fit.k_g.toFixed(4)}, cg=${fit.cg_deg.toFixed(2)}, off=${fit.offset.toFixed(4)}, hyst=±${fit.meanHystNm.toFixed(3)}`);
+
+  // Explicit 3-parameter fit with offset
+  const pts3 = [];
+  for (let th = -28; th <= 6; th += 2) {
+    const base = trueOff + trueSign * trueKg * Math.cos(((th - trueCg) * Math.PI) / 180);
+    pts3.push({ targetDeg: th, dir: "up", thetaDeg: th, torqueNm: base + 0.18 });
+    pts3.push({ targetDeg: th, dir: "dn", thetaDeg: th, torqueNm: base - 0.18 });
+  }
+  const fit3 = cal.fitCosineModel(pts3, -1, { fitOffset: true });
+  assert.strictEqual(fit3.fitOffset, true);
+  assert(Math.abs(fit3.k_g - trueKg) < 1e-4, `3p k_g mismatch: ${fit3.k_g}`);
+  assert(Math.abs(fit3.cg_deg - trueCg) < 1e-3, `3p cg_deg mismatch: ${fit3.cg_deg}`);
+  assert(Math.abs(fit3.offset - trueOff) < 1e-4, `3p offset mismatch: ${fit3.offset}`);
+
+  // Narrow-arc regression check: default 2-param fit stays bounded instead of drifting
+  const narrowPts = [];
+  const noise = [0.008, -0.006, 0.005, -0.009, 0.004, 0.007, -0.005, 0.006, -0.004, -0.007, 0.008, -0.003, 0.005];
+  for (let i = 0; i < noise.length; i++) {
+    const th = -31 + i * 2.5;
+    const base = 1.04 * Math.cos(((th - (-38.3)) * Math.PI) / 180) + noise[i];
+    narrowPts.push({ targetDeg: th, dir: "up", thetaDeg: th, torqueNm: base + 0.65 });
+    narrowPts.push({ targetDeg: th, dir: "dn", thetaDeg: th, torqueNm: base - 0.65 });
+  }
+  const fitNarrow = cal.fitCosineModel(narrowPts, 1);
+  assert.strictEqual(fitNarrow.offset, 0);
+  assert(Math.abs(fitNarrow.k_g - 1.04) < 0.05, `narrow k_g drifted: ${fitNarrow.k_g}`);
+  assert(Math.abs(fitNarrow.cg_deg - (-38.3)) < 3.0, `narrow cg drifted: ${fitNarrow.cg_deg}`);
+
+  // Unpaired single-direction endpoints must be dropped when bidirectional pairs exist
+  const withUnpaired = [
+    ...narrowPts,
+    { targetDeg: -36, dir: "dn", thetaDeg: -36, torqueNm: 1.72 },
+    { targetDeg: 4, dir: "up", thetaDeg: 4, torqueNm: 0.15 },
+  ];
+  const fitClean = cal.fitCosineModel(withUnpaired, 1);
+  assert.strictEqual(fitClean.unpairedDroppedCount, 2);
+  assert.strictEqual(fitClean.k_g, fitNarrow.k_g);
+  assert.strictEqual(fitClean.cg_deg, fitNarrow.cg_deg);
+
+  // Continuous sweep binning trims turnaround margins against actual IMU extrema and rejects spikes/braking bins
+  const stream = [];
+  for (let th = -33; th <= 1.6 + 1e-6; th += 0.2) {
+    const g = 1.04 * Math.cos(((th - (-38.3)) * Math.PI) / 180);
+    // Simulate IMU lag + violent braking spike near actual upper turnaround (th > -2.5)
+    if (th <= 0.2) {
+      const upBrake = th > -2.4 ? 0.9 : 0;
+      const dnBrake = th < -30.5 ? -0.9 : 0;
+      stream.push({ dir: "up", thetaDeg: th, torqueNm: g - 0.72 + upBrake, errDeg: 0.1, velRadS: 0.12 });
+      stream.push({ dir: "dn", thetaDeg: th, torqueNm: g + 0.72 + dnBrake, errDeg: -0.1, velRadS: -0.12 });
+    }
+  }
+  // Reverse-jerk spike at -15 deg + single high-variance bump inside an interior bin around -19 deg
+  stream.push({ dir: "up", thetaDeg: -15, torqueNm: 4.9, errDeg: 0, velRadS: -0.4 });
+  for (let k = 0; k < 4; k++) {
+    stream.push({ dir: "up", thetaDeg: -19.0 + k * 0.1, torqueNm: 1.4, errDeg: 0, velRadS: 0.05 });
+  }
+  const binned = cal.binPitchSweepSamples(stream, { lo: -33, hi: 1.6, stepDeg: 2.5 });
+  assert.strictEqual(binned.reverseRejected, 1);
+  assert(binned.outlierBinsRejected >= 1, `expected high-std interior bin rejected, got ${binned.outlierBinsRejected}`);
+  assert(binned.pairedBins >= 8, `too few bins: ${binned.pairedBins}`);
+  assert(binned.innerHi <= 0.2 - 2.5 + 1e-6, `bin edge leaked past actual IMU turnaround: ${binned.innerHi}`);
+  const fitBin = cal.fitCosineModel(binned.binnedPoints, 1);
+  assert(Math.abs(fitBin.k_g - 1.04) < 1e-3, `binned k_g mismatch: ${fitBin.k_g}`);
+  assert(Math.abs(fitBin.cg_deg - (-38.3)) < 0.05, `binned cg mismatch: ${fitBin.cg_deg}`);
+  assert(fitBin.r2 > 0.9999, `binned R2 too low: ${fitBin.r2}`);
+  console.log(`  OK fitCosineModel: 2p(k_g=${fit.k_g.toFixed(4)}, cg=${fit.cg_deg.toFixed(2)}), 3p(off=${fit3.offset.toFixed(4)}), narrow(k_g=${fitNarrow.k_g.toFixed(4)}, cg=${fitNarrow.cg_deg.toFixed(2)}), binned(bins=${binned.pairedBins}, k_g=${fitBin.k_g.toFixed(4)}, cg=${fitBin.cg_deg.toFixed(2)})`);
 
   // LEG_TABLE & TAU_ARM math
   const sentryCfg = cm.readAllConfig(cfg.workspaceDir, "SENTRY");
   assert.strictEqual(sentryCfg.legTable.length, 25);
   assert.strictEqual(sentryCfg.tauArmTable.length, 4);
   assert.strictEqual(sentryCfg.legCalib.length, 4);
+  for (const car of ["SENTRY", "FIRST", "EIGHTH"]) {
+    const c = cm.readAllConfig(cfg.workspaceDir, car);
+    const upZ = cal.buildTauArmSweepHeights(c.legTable, c.defines.CHASSIS_H_MIN + 0.004, c.defines.CHASSIS_H_HIGH - 0.004);
+    assert.strictEqual(upZ.length, c.legTable.length, `${car} sweep height count mismatch`);
+    assert.strictEqual(new Set(upZ.map((z) => z.toFixed(4))).size, c.legTable.length, `${car} duplicate sweep heights`);
+  }
   const g0 = cal.interpLegGeo(sentryCfg.legTable, -0.5);
-  assert(g0.ell > 0.05 && g0.height > 0.06 && g0.height < 0.16);
+  assert(g0.ell > 0.05 && g0.height > 0.06 && g0.height < 0.16 && g0.ellRef > 0.05);
+  // Check ell continuity across an interior node and ell^2 impedance scaling clamp
+  const qNode = sentryCfg.legTable[10].hip;
+  const gL = cal.interpLegGeo(sentryCfg.legTable, qNode - 1e-5);
+  const gR = cal.interpLegGeo(sentryCfg.legTable, qNode + 1e-5);
+  assert(Math.abs(gL.ell - gR.ell) < 1e-4, `ell jump across node: ${gL.ell} vs ${gR.ell}`);
+  const sHi = cal.computeTauArmSample({ q: [-1.26, 0, 0, 0], qStar: [-1.36, 0, 0, 0], tau: [1.5, 0, 0, 0], fAtt: [5.0, 0, 0, 0], kv: 16, legMass: sentryCfg.defines.LEG_MASS, legTable: sentryCfg.legTable });
+  assert(Math.abs(sHi[0].spring - 0.4) < 1e-4, `expected clamped high-stance spring 0.4, got ${sHi[0].spring}`);
+  // tauArm must equal tau - N_nom * ell (NOT subtracting spring or f_att * ell, avoiding tau_arm_old tautology)
+  assert(Math.abs(sHi[0].tauArm - (1.5 - sHi[0].bodyTorque)) < 1e-6, `tauArm must not subtract spring/fAtt: got ${sHi[0].tauArm}`);
   const recs = [];
   for (let k = 0; k < 8; k++) {
     const z = 0.065 + k * 0.012;
@@ -73,9 +154,9 @@ async function main() {
       const tauMeas = nNom * geo.ell + trueArm + dh;
       const legs = cal.computeTauArmSample({
         q: [node.hip, node.hip, node.hip, node.hip],
-        qStar: [node.hip, node.hip, node.hip, node.hip],
+        qStar: [node.hip - 0.08, node.hip - 0.08, node.hip - 0.08, node.hip - 0.08],
         tau: [tauMeas, tauMeas, tauMeas, tauMeas],
-        fAtt: [0, 0, 0, 0],
+        fAtt: [8.0, -8.0, 8.0, -8.0],
         kv: 120,
         legMass: sentryCfg.defines.LEG_MASS,
         legTable: sentryCfg.legTable,
@@ -87,7 +168,100 @@ async function main() {
   assert.strictEqual(builtTau.tables.length, 4);
   assert.strictEqual(builtTau.tables[0].length, 25);
   assert(Math.abs(builtTau.tables[0][0] - 0.72) < 0.02, `TAU_ARM[0][0] mismatch: ${builtTau.tables[0][0]}`);
-  console.log(`  OK buildTauArmTables: 4x25 table hyst max=${builtTau.diagnostics[0].maxHystNm.toFixed(3)} Nm`);
+  assert(Math.abs(builtTau.diagnostics[0].maxHystNm - 0.15) < 1e-3, `hyst mismatch: ${builtTau.diagnostics[0].maxHystNm}`);
+  assert.strictEqual(builtTau.diagnostics[0].coveredPct, 100);
+  // Actual-q pairing with shifted q per targetZ, stuck DN turnaround plateau, and bounded linear extrapolation
+  const trueLin = (q) => 0.70 - 0.60 * q; // sloped: 0.70 at q=0, 1.456 at q=-1.26
+  const shiftRecs = [];
+  const makeRec = (z, dir, qVal, dh, fAttVal = 0) => {
+    const geo = cal.interpLegGeo(sentryCfg.legTable, qVal);
+    const nNom = (sentryCfg.defines.LEG_MASS * 9.81) / 4;
+    const tauMeas = nNom * geo.ell + trueLin(qVal) + dh;
+    const legs = cal.computeTauArmSample({
+      q: [qVal, qVal, qVal, qVal],
+      qStar: [qVal - 0.12, qVal - 0.12, qVal - 0.12, qVal - 0.12],
+      tau: [tauMeas, tauMeas, tauMeas, tauMeas],
+      fAtt: [fAttVal, fAttVal, fAttVal, fAttVal],
+      kv: 32,
+      legMass: sentryCfg.defines.LEG_MASS,
+      legTable: sentryCfg.legTable,
+    });
+    return { targetZ: z, dir, legs };
+  };
+  for (let k = 0; k < 14; k++) {
+    const z = 0.070 + k * 0.005;
+    const qUp = -0.10 - k * 0.055; // [-0.10 .. -0.815]
+    shiftRecs.push(makeRec(z, "up", qUp, +0.65, 6.0));
+  }
+  // DN starts with 3 stuck turnaround samples at -0.815 (un-reversed +0.65 friction!) then breaks free with 0.06 rad lag
+  shiftRecs.push(makeRec(0.135, "dn", -0.815, +0.65, 6.0));
+  shiftRecs.push(makeRec(0.130, "dn", -0.815, +0.20, 6.0));
+  shiftRecs.push(makeRec(0.125, "dn", -0.815, -0.25, 6.0));
+  for (let k = 10; k >= 0; k--) {
+    const z = 0.070 + k * 0.005;
+    const qDn = -0.16 - k * 0.055; // [-0.71 .. -0.16], shifted by 0.06 rad vs UP at same z
+    shiftRecs.push(makeRec(z, "dn", qDn, -0.65, 6.0));
+  }
+  const builtShift = cal.buildTauArmTables(shiftRecs, sentryCfg.legTable);
+  const d0 = builtShift.diagnostics[0];
+  assert(d0.stuckDropped >= 3, `expected stuck DN plateau dropped >= 3, got ${d0.stuckDropped}`);
+  assert(Math.abs(d0.qCoveredMin - (-0.71)) < 1e-3 && Math.abs(d0.qCoveredMax - (-0.16)) < 1e-3, `overlap mismatch: [${d0.qCoveredMin}, ${d0.qCoveredMax}]`);
+  assert(Math.abs(d0.maxHystNm - 0.65) < 0.02, `actual-q hyst mismatch: ${d0.maxHystNm}`);
+  assert(d0.uncoveredLow > 0 && d0.uncoveredHigh > 0 && d0.coveredPct < 90, `expected uncovered endpoints reported: ${JSON.stringify({ l: d0.uncoveredLow, h: d0.uncoveredHigh, p: d0.coveredPct })}`);
+  // Linear extrapolation should track sloped trueLin closely at both uncovered ends (not flat-clamp to 1.126 / 0.796)
+  assert(Math.abs(builtShift.tables[0][0] - trueLin(0)) < 0.02, `low-stance extrap mismatch: ${builtShift.tables[0][0]} vs ${trueLin(0)}`);
+  const qTop = sentryCfg.legTable[24].hip;
+  assert(Math.abs(builtShift.tables[0][24] - trueLin(qTop)) < 0.02, `high-stance extrap mismatch: ${builtShift.tables[0][24]} vs ${trueLin(qTop)}`);
+  console.log(`  OK buildTauArmTables: 4x25 hyst=${builtTau.diagnostics[0].maxHystNm.toFixed(3)} Nm, shifted-q hyst=${d0.maxHystNm.toFixed(3)} Nm, cov=${d0.coveredPct}%, stuckDropped=${d0.stuckDropped}`);
+
+  // Continuous TAU_ARM stream binning: stall/snap rejection + turnaround trim + Huber-IRLS smooth fit
+  const trueSmooth = (q) => 0.45 + 0.18 * Math.cos(q + 0.4) - 0.12 * q;
+  const nNomS = (sentryCfg.defines.LEG_MASS * 9.81) / 4;
+  const tauStream = [];
+  const pushFrame = (dir, qVal, qdVal, dh) => {
+    const geo = cal.interpLegGeo(sentryCfg.legTable, qVal);
+    const tVal = nNomS * geo.ell + trueSmooth(qVal) + dh;
+    tauStream.push({ dir, targetZ: geo.height, theta: 0, phi: 0, q: [qVal, qVal, qVal, qVal], qd: [qdVal, qdVal, qdVal, qdVal], tau: [tVal, tVal, tVal, tVal] });
+  };
+  for (let cyc = 0; cyc < 3; cyc++) {
+    for (let i = 0; i <= 180; i++) {
+      const qVal = -0.06 - (1.02 * i) / 180; // [-0.06 .. -1.08]
+      const jit = ((i * 7 + cyc * 13) % 11 - 5) * 0.012;
+      pushFrame("up", qVal, -0.22, +0.85 + jit);
+    }
+    // Stalled DM4340 turnaround frames (qd=+0.0137 standstill offset, un-reversed +0.85 friction)
+    for (let s = 0; s < 5; s++) pushFrame("dn", -1.08, +0.0137, +0.85);
+    for (let i = 0; i <= 180; i++) {
+      const qVal = -1.08 + (1.02 * i) / 180;
+      const jit = ((i * 5 + cyc * 17) % 11 - 5) * 0.012;
+      // Inject a consistent +0.9 Nm outlier bin near q=-0.525 and a breakaway hyst surge near left edge q=-0.998
+      const spike = Math.abs(qVal - (-0.525)) < 0.02 ? +0.90 : 0;
+      const breakaway = Math.abs(qVal - (-0.998)) < 0.025 ? -0.95 : 0;
+      pushFrame("dn", qVal, +0.22, -0.85 + jit + spike + breakaway);
+    }
+    // Mid-sweep stalled & snap-release DN artifacts
+    for (let s = 0; s < 4; s++) pushFrame("dn", -0.72, +0.0137, -1.55);
+    for (let s = 0; s < 2; s++) pushFrame("dn", -0.68, +1.85, +0.95);
+  }
+  const contBuilt = cal.binTauArmSweepSamples(tauStream, sentryCfg.legTable, { legMass: sentryCfg.defines.LEG_MASS });
+  const cd0 = contBuilt.diagnostics[0];
+  assert(cd0.stalledRejected >= 27, `expected stalledRejected >= 27, got ${cd0.stalledRejected}`);
+  assert(cd0.fastRejected >= 6, `expected fastRejected >= 6, got ${cd0.fastRejected}`);
+  assert(cd0.pairedBins >= 15, `expected pairedBins >= 15, got ${cd0.pairedBins}`);
+  assert(Math.abs(cd0.medHystNm - 0.85) < 0.05, `continuous medHyst mismatch: ${cd0.medHystNm}`);
+  let maxCovErr = 0;
+  for (let k = 0; k < sentryCfg.legTable.length; k++) {
+    const qk = sentryCfg.legTable[k].hip;
+    const err = Math.abs(contBuilt.tables[0][k] - trueSmooth(qk));
+    if (qk >= cd0.qCoveredMin && qk <= cd0.qCoveredMax) {
+      if (err > maxCovErr) maxCovErr = err;
+    } else {
+      assert(err < 0.08, `continuous extrap err too high at k=${k} q=${qk.toFixed(3)}: ${err.toFixed(4)}`);
+    }
+  }
+  assert(maxCovErr < 0.04, `continuous smooth fit err too high (incl. outlier bin): ${maxCovErr.toFixed(4)}`);
+  assert(contBuilt.stepRecords.length >= 20, `expected compact binned stepRecords, got ${contBuilt.stepRecords.length}`);
+  console.log(`  OK binTauArmSweepSamples: bins=${cd0.pairedBins}, medHyst=${cd0.medHystNm.toFixed(3)} Nm, maxCovErr=${maxCovErr.toFixed(4)} Nm, rmse=${cd0.fitRmseNm.toFixed(3)}, drop(stall=${cd0.stalledRejected},fast=${cd0.fastRejected})`);
 
   // LEG_CALIB zero calculation
   const calibOut = cal.computeLegCalibFromAngles([12.5, -8.3, 4.1, -15.2], sentryCfg.legCalib, 0);
@@ -1054,6 +1228,94 @@ async function main() {
     console.log("  OK real gimbal.c parsing, blank/omitted/commented/NONE empty handling, live watcher, and UI sync");
   } finally {
     fs.rmSync(gmTmp, { recursive: true, force: true });
+  }
+
+  console.log("=== 9. ELF Live Change Watch & Incremental-Build SHA256 Mismatch Detection ===");
+  const elfTmp = fs.mkdtempSync(path.join(os.tmpdir(), "jft_elf_watch_"));
+  try {
+    const fwDir = path.join(elfTmp, "fw");
+    const mockElf = path.join(elfTmp, "build", "basic_framework.elf");
+    fs.mkdirSync(path.dirname(mockElf), { recursive: true });
+    fs.writeFileSync(mockElf, "elf-v1-bytes");
+    const cfgP = path.join(elfTmp, "cfg.json");
+    fs.writeFileSync(cfgP, JSON.stringify({
+      workspaceDir: elfTmp,
+      elfPath: mockElf,
+      firmwareCacheDir: fwDir,
+      activeCar: "SENTRY",
+      activeBoard: "CHASSIS",
+    }), "utf8");
+    const eng = new cal.TunerEngine(cfgP);
+    const sameId = { carName: "SENTRY", boardName: "CHASSIS", date: "Dec 18 2026", time: "20:29:40", rawHex: "aa".repeat(56) };
+    const newId = { carName: "SENTRY", boardName: "CHASSIS", date: "Dec 18 2026", time: "20:45:00", rawHex: "bb".repeat(56) };
+    const makeInfo = (sha, id, addr) => ({
+      elfPath: mockElf, sha256: sha, mtimeMs: Date.now(), fwIdentity: id,
+      symbols: { g_fw_identity: { addr, type: "blob" } }, offsets: {}, nmCount: 1,
+    });
+    try {
+      let curInfo = makeInfo("11".repeat(32), sameId, 0x20001000);
+      eng.refreshElf = () => {
+        eng.elfResolvedPath = mockElf;
+        eng.elfSource = "workspace";
+        eng.elfInfo = curInfo;
+        eng._lastElfStatSig = eng._elfStatSig();
+        if (eng.connected) eng._recomputeIdentityMatch();
+        return curInfo;
+      };
+      // Save v1 as last flashed, then simulate incremental rebuild v2 (same robot.c timestamp, new SHA256)
+      cal.saveLastFlashedElf(mockElf, curInfo, fwDir);
+      eng.refreshElf();
+      assert.strictEqual(eng.getStatus().elfFlashStatus.stale, false);
+
+      // Connected and verified on v1
+      eng.connected = true;
+      eng.mcuIdentity = sameId;
+      eng._recomputeIdentityMatch({ fromFreshMcuRead: true });
+      assert.strictEqual(eng.identityMatch.ok, true);
+      eng.verifiedElfSha256 = curInfo.sha256;
+      eng.verifiedElfInfo = curInfo;
+
+      // Incremental rebuild v2 (same __TIME__, new SHA256) -> watcher emits mismatch & preserves verifiedElfInfo
+      const mismatchP = new Promise((resolve, reject) => {
+        const tmr = setTimeout(() => reject(new Error("ELF watcher did not emit mismatch within 2500ms")), 2500);
+        eng.on("status", (st) => {
+          if (st.identityMatch && st.identityMatch.ok === false && st.identityMatch.shaMatch === false) {
+            clearTimeout(tmr);
+            resolve(st);
+          }
+        });
+      });
+      await new Promise((r) => setTimeout(r, 120));
+      curInfo = makeInfo("22".repeat(32), sameId, 0x20002000);
+      fs.writeFileSync(mockElf, "elf-v2-bytes!");
+      const stMis = await mismatchP;
+      assert.strictEqual(stMis.identityMatch.timestampMatch, true);
+      assert.strictEqual(stMis.identityMatch.shaMatch, false);
+      assert.strictEqual(stMis.elfFlashStatus.stale, true);
+      assert.strictEqual(eng.verifiedElfInfo.symbols.g_fw_identity.addr, 0x20001000, "verifiedElfInfo must stay pinned to MCU ELF");
+      assert.throws(() => eng._requireReady({ write: true, board: "CHASSIS" }), /SHA256|不一致/);
+
+      // Reconnecting fresh while MCU still matches manifest v1's timestamp must also flag stale v2
+      eng._recomputeIdentityMatch({ fromFreshMcuRead: true });
+      assert.strictEqual(eng.identityMatch.ok, false);
+      assert.strictEqual(eng.identityMatch.shaMatch, false);
+
+      // Timestamp change v3 -> also flags mismatch
+      curInfo = makeInfo("33".repeat(32), newId, 0x20003000);
+      eng.refreshElf();
+      assert.strictEqual(eng.identityMatch.ok, false);
+      assert.strictEqual(eng.identityMatch.timestampMatch, false);
+
+      // Disconnected stale indicator
+      eng.connected = false;
+      eng._clearRuntimeState();
+      assert.strictEqual(eng.getStatus().elfFlashStatus.stale, true);
+      console.log("  OK ELF live watcher, incremental-build SHA256 mismatch, write lock & disconnected stale status");
+    } finally {
+      eng.dispose();
+    }
+  } finally {
+    fs.rmSync(elfTmp, { recursive: true, force: true });
   }
 
   console.log("\nALL OFFLINE VERIFICATION CHECKS PASSED!");

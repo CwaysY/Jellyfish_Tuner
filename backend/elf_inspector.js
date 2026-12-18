@@ -278,7 +278,13 @@ function inferType(expr, gdbTypeText, byteSize) {
 function runGdbBatch(armGdbExe, elfPath, exArgs) {
   const args = ["--batch", "-nx", ...exArgs, elfPath];
   try {
-    return execFileSync(armGdbExe, args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    return execFileSync(armGdbExe, args, {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 15000,
+      windowsHide: true,
+    });
   } catch (e) {
     return (e.stdout || "") + "\n" + (e.stderr || "");
   }
@@ -328,7 +334,13 @@ function inspectElf(elfPath, tools) {
   }
 
   // 1. Run nm for section writability inventory
-  const nmOut = execFileSync(tools.armNmExe, ["-n", "-S", elfPath], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  const nmOut = execFileSync(tools.armNmExe, ["-n", "-S", elfPath], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 15000,
+    windowsHide: true,
+  });
   const nmSymbols = {};
   for (const ln of nmOut.split(/\r?\n/)) {
     const m = /^([0-9a-fA-F]+)\s+([0-9a-fA-F]+)?\s*([a-zA-Z])\s+(\S+)/.exec(ln.trim());

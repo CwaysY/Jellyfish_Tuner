@@ -306,8 +306,8 @@
         <section id="tab-calib" class="tab-pane">
           <div class="section-header">
             <div>
-              <h2 data-i18n="calib.title">双向自动扫角 / 扫高辨识</h2>
-              <p data-i18n="calib.desc">上行+下行成对消迟滞（库仑摩擦对消），自动拟合云台 Pitch 重力参数与底盘四腿分腿 TAU_ARM 表</p>
+              <h2 id="calibHeaderTitle" data-i18n="calib.title">双向自动扫角 / 扫高辨识</h2>
+              <p id="calibHeaderDesc" data-i18n="calib.desc">上行+下行成对消迟滞（库仑摩擦对消），自动拟合云台 Pitch 重力参数与底盘四腿分腿 TAU_ARM 表</p>
             </div>
             <div class="btn-row">
               <button id="btnAbortTask" class="btn btn-ghost" data-i18n="calib.abort">中止当前标定</button>
@@ -316,7 +316,7 @@
           </div>
 
           <!-- Pitch Gravity Auto Sweep -->
-          <div class="chamfer-card">
+          <div id="cardPitchGravityCalib" class="chamfer-card" data-board="GIMBAL">
             <div class="card-head">
               <span class="card-title" data-i18n="calib.pg_title">云台 Pitch 重力前馈双向扫角拟合</span>
               <span class="pill pill-dim" data-i18n="calib.pg_badge">自动临时屏蔽 s_pitch_g_kg · 完成后恢复</span>
@@ -325,7 +325,7 @@
               <label><span data-i18n="calib.pg_min">下限 (°)</span><input id="pgMin" type="number" step="0.5" value="-30" class="rog-input sm"/></label>
               <label><span data-i18n="calib.pg_max">上限 (°)</span><input id="pgMax" type="number" step="0.5" value="5" class="rog-input sm"/></label>
               <label><span data-i18n="calib.pg_step">步进 (°)</span><input id="pgStep" type="number" step="0.5" value="2.5" class="rog-input sm"/></label>
-              <label><span data-i18n="calib.pg_settle">稳定 (ms)</span><input id="pgSettle" type="number" step="100" value="850" class="rog-input sm"/></label>
+              <label><span data-i18n="calib.pg_settle">稳定 (ms)</span><input id="pgSettle" type="number" step="100" value="800" class="rog-input sm"/></label>
               <label><span data-i18n="calib.pg_max_tau">最大力矩保护 (Nm)</span><input id="pgMaxTau" type="number" step="0.2" value="5.5" class="rog-input sm"/></label>
               <button id="btnRunPitchGravity" class="btn btn-gold" data-i18n="calib.pg_start">开始双向扫角</button>
               <button id="btnApplyPitchGravityRam" class="btn btn-ghost" data-i18n="calib.pg_ram" disabled>先写 RAM 试跑</button>
@@ -338,15 +338,17 @@
           </div>
 
           <!-- Chassis TAU_ARM Auto Sweep -->
-          <div class="chamfer-card">
+          <div id="cardTauArmCalib" class="chamfer-card" data-board="CHASSIS">
             <div class="card-head">
-              <span class="card-title" data-i18n="calib.ta_title">底盘分腿 TAU_ARM 双向扫高辨识 (含 Kv 弹簧项 + f_att 姿态力扣除)</span>
+              <span class="card-title" data-i18n="calib.ta_title">底盘分腿 TAU_ARM 连续双向扫高辨识 (实测力矩 − N_nom·ell · 实测 q 分箱平滑)</span>
               <span class="pill pill-dim" data-i18n="calib.ta_badge">动态对齐当前 LEG_TABLE[25] 节点</span>
             </div>
             <div class="param-row">
               <label><span data-i18n="calib.ta_mass">簧上质量 M (kg)</span><input id="taMass" type="number" step="0.05" value="6.05" class="rog-input sm"/></label>
-              <label><span data-i18n="calib.ta_steps">高度点数</span><input id="taSteps" type="number" min="4" max="15" value="9" class="rog-input sm"/></label>
-              <label><span data-i18n="calib.ta_settle">稳态等待 (ms)</span><input id="taSettle" type="number" step="100" value="1600" class="rog-input sm"/></label>
+              <label><span data-i18n="calib.ta_steps">节点点数</span><span id="taSteps" class="pill pill-dim">25</span></label>
+              <label><span data-i18n="calib.ta_speed">扫高速度 (mm/s)</span><input id="taSpeed" type="number" step="1" min="6" max="35" value="18" class="rog-input sm"/></label>
+              <label><span data-i18n="calib.ta_settle">折返停顿 (ms)</span><input id="taSettle" type="number" step="100" min="200" max="2500" value="600" class="rog-input sm"/></label>
+              <label><span data-i18n="calib.ta_cycles">往返轮数</span><input id="taCycles" type="number" step="1" min="1" max="5" value="3" class="rog-input sm"/></label>
               <button id="btnRunTauArm" class="btn btn-gold" data-i18n="calib.ta_start">开始双向扫高</button>
               <button id="btnSaveTauArmCode" class="btn btn-red" data-i18n="zero.save_leg" disabled>写入 chassis_leg.c</button>
             </div>

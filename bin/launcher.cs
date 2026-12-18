@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Management;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -78,6 +79,87 @@ namespace JellyfishLauncher
             }
         }
 
+        private const int SW_SHOWMAXIMIZED = 3;
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        private static bool TryMaximizeEdgeWindow(List<int> pids)
+        {
+            var pidSet = new HashSet<uint>();
+            foreach (int pid in pids) if (pid > 0) pidSet.Add((uint)pid);
+            if (pidSet.Count == 0) return false;
+
+            bool zoomed = false;
+            EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+            {
+                uint wpid;
+                GetWindowThreadProcessId(hwnd, out wpid);
+                if (!pidSet.Contains(wpid)) return true;
+                if (!IsWindowVisible(hwnd)) return true;
+                var cls = new StringBuilder(64);
+                GetClassName(hwnd, cls, cls.Capacity);
+                if (!string.Equals(cls.ToString(), "Chrome_WidgetWin_1", StringComparison.Ordinal)) return true;
+                if (!IsZoomed(hwnd)) ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+                if (IsZoomed(hwnd)) zoomed = true;
+                return !zoomed;
+            }, IntPtr.Zero);
+            return zoomed;
+        }
+
+        private static void PostShutdown(string url, int timeoutMs)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(url + "/api/rpc");
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Proxy = null;
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                req.KeepAlive = false;
+                byte[] payload = Encoding.UTF8.GetBytes("{\"method\":\"system.shutdown\",\"params\":{}}");
+                req.ContentLength = payload.Length;
+                using (Stream s = req.GetRequestStream()) s.Write(payload, 0, payload.Length);
+                using (var resp = req.GetResponse()) { }
+            }
+            catch { }
+        }
+
+        private static void KillProcessTree(int pid)
+        {
+            try
+            {
+                using (var p = Process.Start(new ProcessStartInfo
+                {
+                    FileName = "taskkill.exe",
+                    Arguments = "/PID " + pid + " /T /F",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                }))
+                {
+                    if (p != null) p.WaitForExit(3000);
+                }
+            }
+            catch { }
+        }
+
         private static bool HasOtherLauncherInstance()
         {
             int selfPid = Process.GetCurrentProcess().Id;
@@ -96,10 +178,23 @@ namespace JellyfishLauncher
         private static int Main()
         {
             bool createdNew;
+            bool ownsMutex = false;
             using (var mutex = new Mutex(true, "Local\\JellyfishTunerSingleInstance", out createdNew))
             {
-                if (!createdNew || HasOtherLauncherInstance())
+                ownsMutex = createdNew;
+                if (!createdNew)
                 {
+                    // Allow a just-closed previous instance up to 2.5s to finish tearing down.
+                    try { ownsMutex = mutex.WaitOne(2500); }
+                    catch (AbandonedMutexException) { ownsMutex = true; }
+                }
+                if (ownsMutex)
+                {
+                    for (int w = 0; w < 15 && HasOtherLauncherInstance(); w++) Thread.Sleep(100);
+                }
+                if (!ownsMutex || HasOtherLauncherInstance())
+                {
+                    if (ownsMutex) { try { mutex.ReleaseMutex(); } catch { } }
                     MessageBox.Show("Jellyfish Tuner 已在运行中，请查看任务栏窗口。", "Jellyfish Tuner", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return 0;
                 }
@@ -127,12 +222,27 @@ namespace JellyfishLauncher
                 };
 
                 Process nodeProc = null;
+                var stderrBuf = new StringBuilder();
+                var stderrLock = new object();
                 try
                 {
                     nodeProc = Process.Start(nodePsi);
+                    // Continuously drain stderr asynchronously so the 4 KB Windows pipe can never fill
+                    // and deadlock node.exe (or child tools inheriting stderr).
+                    nodeProc.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs ev)
+                    {
+                        if (ev.Data == null) return;
+                        lock (stderrLock)
+                        {
+                            stderrBuf.AppendLine(ev.Data);
+                            if (stderrBuf.Length > 8192) stderrBuf.Remove(0, stderrBuf.Length - 4096);
+                        }
+                    };
+                    nodeProc.BeginErrorReadLine();
                 }
                 catch (Exception ex)
                 {
+                    try { mutex.ReleaseMutex(); } catch { }
                     MessageBox.Show("无法启动 Node.js 后端 (" + nodeExe + "):\n" + ex.Message, "Jellyfish Tuner", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return 1;
                 }
@@ -161,8 +271,10 @@ namespace JellyfishLauncher
                 if (string.IsNullOrEmpty(url))
                 {
                     string err = "";
-                    try { err = nodeProc.StandardError.ReadToEnd(); } catch { }
+                    lock (stderrLock) { err = stderrBuf.ToString(); }
+                    try { if (!nodeProc.HasExited) KillProcessTree(nodeProc.Id); } catch { }
                     try { if (!nodeProc.HasExited) nodeProc.Kill(); } catch { }
+                    try { mutex.ReleaseMutex(); } catch { }
                     MessageBox.Show("后端服务启动超时或异常:\n" + err, "Jellyfish Tuner", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return 1;
                 }
@@ -182,27 +294,37 @@ namespace JellyfishLauncher
                         {
                             FileName = edgeExe,
                             Arguments = string.Format(
-                                "--app=\"{0}\" --user-data-dir=\"{1}\" --window-size=1440,920 --no-first-run --no-default-browser-check --disable-sync --disable-features=msEdgeAccountConsistency,msEdgeFirstRunExperience,msEdgeSSO,msEdgeSyncPromo,msEdgeIdentityFeature,msEdgeFRE,msEdgeEdgeBar",
+                                "--app=\"{0}\" --user-data-dir=\"{1}\" --start-maximized --no-first-run --no-default-browser-check --disable-sync --disable-features=msEdgeAccountConsistency,msEdgeFirstRunExperience,msEdgeSSO,msEdgeSyncPromo,msEdgeIdentityFeature,msEdgeFRE,msEdgeEdgeBar",
                                 url, profileDir),
                             UseShellExecute = false,
                         };
                         using (Process uiProc = Process.Start(uiPsi))
                         {
-                            bool launchedExited = uiProc == null;
-                            if (uiProc != null) launchedExited = uiProc.WaitForExit(1200);
+                            bool everSawEdge = false;
+                            bool initialMaximized = false;
+                            List<int> profilePids = new List<int>();
                             DateTime waitUntil = DateTime.UtcNow.AddSeconds(12);
-                            while (DateTime.UtcNow < waitUntil && GetEdgeProfilePids(profileDir).Count == 0)
+                            DateTime minWaitAfterLaunch = DateTime.UtcNow.AddSeconds(3);
+                            while (DateTime.UtcNow < waitUntil)
                             {
-                                if (launchedExited) break;
-                                Thread.Sleep(200);
-                                if (uiProc != null) launchedExited = uiProc.HasExited;
+                                profilePids = GetEdgeProfilePids(profileDir);
+                                if (profilePids.Count > 0)
+                                {
+                                    everSawEdge = true;
+                                    break;
+                                }
+                                bool launchedExited = (uiProc == null) || uiProc.HasExited;
+                                if (launchedExited && DateTime.UtcNow >= minWaitAfterLaunch) break;
+                                Thread.Sleep(150);
                             }
-                            List<int> profilePids = GetEdgeProfilePids(profileDir);
-                            if (profilePids.Count > 0)
+
+                            if (everSawEdge)
                             {
                                 // Keep backend alive while any Edge process using our profile is running,
                                 // even if the initially spawned msedge.exe exited after handing off.
+                                DateTime maxUntil = DateTime.UtcNow.AddSeconds(8);
                                 int quietTicks = 0;
+                                List<int> curPids = profilePids;
                                 while (true)
                                 {
                                     if (nodeProc != null && nodeProc.HasExited)
@@ -212,13 +334,21 @@ namespace JellyfishLauncher
                                         KillEdgeProfileProcesses(profileDir);
                                         break;
                                     }
-                                    if (GetEdgeProfilePids(profileDir).Count == 0)
+                                    if (curPids.Count == 0)
                                     {
                                         quietTicks++;
-                                        if (quietTicks >= 3) break;
+                                        if (quietTicks >= 2) break;
                                     }
-                                    else quietTicks = 0;
+                                    else
+                                    {
+                                        quietTicks = 0;
+                                        if (!initialMaximized && DateTime.UtcNow < maxUntil)
+                                        {
+                                            initialMaximized = TryMaximizeEdgeWindow(curPids);
+                                        }
+                                    }
                                     Thread.Sleep(200);
+                                    curPids = GetEdgeProfilePids(profileDir);
                                 }
                             }
                             else if (uiProc != null && !uiProc.HasExited)
@@ -243,21 +373,16 @@ namespace JellyfishLauncher
                 }
                 finally
                 {
-                    try
-                    {
-                        using (var wc = new WebClient())
-                        {
-                            wc.Headers[HttpRequestHeader.ContentType] = "application/json";
-                            wc.UploadString(url + "/api/rpc", "{\"method\":\"system.shutdown\",\"params\":{}}");
-                        }
-                    }
-                    catch { }
+                    PostShutdown(url, 1500);
 
-                    if (!nodeProc.WaitForExit(5000))
+                    if (nodeProc != null && !nodeProc.WaitForExit(2000))
                     {
-                        try { nodeProc.Kill(); } catch { }
+                        try { KillProcessTree(nodeProc.Id); } catch { }
+                        try { if (!nodeProc.HasExited) nodeProc.Kill(); } catch { }
+                        try { nodeProc.WaitForExit(1000); } catch { }
                     }
                     try { if (File.Exists(readyFile)) File.Delete(readyFile); } catch { }
+                    try { mutex.ReleaseMutex(); } catch { }
                 }
             }
             return 0;
