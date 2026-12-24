@@ -492,7 +492,7 @@ function buildBoardScopeCatalog(board) {
     { id: "ch_ay", cat: tl("高度与姿态", "Height & Attitude"), label: tl("侧向加速度 ay", "Accel ay"), fn: (r) => r["s_in.ay"] },
     { id: "ch_wx", cat: tl("高度与姿态", "Height & Attitude"), label: tl("横滚角速 wx", "Roll Rate wx"), fn: (r) => r["s_in.wx"] },
     { id: "ch_wy", cat: tl("高度与姿态", "Height & Attitude"), label: tl("俯仰角速 wy", "Pitch Rate wy"), fn: (r) => r["s_in.wy"] },
-    { id: "ch_gimbal_yaw", cat: tl("高度与姿态", "Height & Attitude"), label: tl("云台偏角 (°)", "Gimbal Yaw (°)"), fn: (r) => r["chassis_cmd_recv.gimbal_yaw"] },
+    { id: "ch_gimbal_yaw", cat: tl("高度与姿态", "Height & Attitude"), label: tl("云台偏角 (°)", "Gimbal Yaw (°)"), fn: (r) => Number.isFinite(r["chassis_cmd_recv.gimbal_yaw"]) ? r["chassis_cmd_recv.gimbal_yaw"] : (Number.isFinite(r["chassis_cmd_recv.gimbal_yaw_cdeg"]) ? r["chassis_cmd_recv.gimbal_yaw_cdeg"] * 0.01 : undefined) },
 
     ...LEG4.map((n, i) => ({ id: `ch_q${i}`, cat: tl("髋角 q / q*", "Hip q / q*"), label: tl(`${n} 髋角 q[${i}] (°)`, `${n} Hip q[${i}] (°)`), fn: (r) => Number.isFinite(r[`s_in.q[${i}]`]) ? r[`s_in.q[${i}]`] * R2D : undefined })),
     ...LEG4.map((n, i) => ({ id: `ch_qs${i}`, cat: tl("髋角 q / q*", "Hip q / q*"), label: tl(`${n} 目标 q*[${i}] (°)`, `${n} Target q*[${i}] (°)`), fn: (r) => Number.isFinite(r[`s_out.q_star[${i}]`]) ? r[`s_out.q_star[${i}]`] * R2D : undefined })),

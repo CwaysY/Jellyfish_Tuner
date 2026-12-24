@@ -88,6 +88,25 @@ const RAD2DEG = 180 / Math.PI;
 const LEG_NAMES = ["LF", "LB", "RB", "RF"];
 const GIMBAL_MODES = { 0: "GIMBAL_ZERO_FORCE", 1: "GIMBAL_FREE_MODE", 2: "GIMBAL_GYRO_MODE" };
 const CHASSIS_MODES = { 0: "CHASSIS_ZERO_FORCE", 1: "CHASSIS_FOLLOW_GIMBAL_YAW", 2: "CHASSIS_ROTATE", 3: "CHASSIS_NO_FOLLOW" };
+
+// Compatible with V1 (chassis_mode / gimbal_yaw) and V2 CAN2 (mode_flags bit0..1 / gimbal_yaw_cdeg * 0.01 deg)
+function extractChassisMode(raw) {
+  if (!raw) return undefined;
+  if (Number.isFinite(raw["chassis_cmd_recv.chassis_mode"])) {
+    return raw["chassis_cmd_recv.chassis_mode"];
+  }
+  const mf = raw["chassis_cmd_recv.mode_flags"];
+  return Number.isFinite(mf) ? (mf & 0x03) : undefined;
+}
+
+function extractChassisGimbalYawDeg(raw) {
+  if (!raw) return undefined;
+  if (Number.isFinite(raw["chassis_cmd_recv.gimbal_yaw"])) {
+    return raw["chassis_cmd_recv.gimbal_yaw"];
+  }
+  const cdeg = raw["chassis_cmd_recv.gimbal_yaw_cdeg"];
+  return Number.isFinite(cdeg) ? cdeg * 0.01 : undefined;
+}
 const DEFAULT_MOTOR_TYPE_NAMES = {
   0: "MOTOR_TYPE_NONE",
   1: "GM6020_VOLTAGE",
@@ -2497,7 +2516,7 @@ class TunerEngine extends EventEmitter {
         snap.modeName = GIMBAL_MODES[snap.mode] || String(snap.mode);
       }
       if (board === "CHASSIS" || board === "ONE") {
-        snap.chassisMode = raw["chassis_cmd_recv.chassis_mode"];
+        snap.chassisMode = extractChassisMode(raw);
         snap.chassisModeName = CHASSIS_MODES[snap.chassisMode] || String(snap.chassisMode);
       }
 
@@ -2539,7 +2558,7 @@ class TunerEngine extends EventEmitter {
       return { ok: true, res, pending: after };
     }
     if (board === "CHASSIS") {
-      const m = snap.raw["chassis_cmd_recv.chassis_mode"];
+      const m = extractChassisMode(snap.raw);
       if (m !== 0) throw new Error(`安全联锁：当前底盘模式为 ${CHASSIS_MODES[m] || m}，必须处于 CHASSIS_ZERO_FORCE(0) 才允许 DM CAN 写零/清错`);
       const res = await this._writeSym("g_chassis_calib_cmd", cmd, false);
       await sleep(250);
@@ -3463,5 +3482,7 @@ module.exports = {
   buildDmImuSnapshot,
   buildMotorsSnapshot,
   decodeCanEsrWord,
+  extractChassisMode,
+  extractChassisGimbalYawDeg,
   DM_STATE_TEXT,
 };

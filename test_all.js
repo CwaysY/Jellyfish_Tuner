@@ -646,10 +646,13 @@ async function main() {
     } else if (board === "CHASSIS") {
       const missingCh = [
         "g_chassis_calib_cmd", "s_Kv", "s_state", "s_z_t", "LEG_CALIB[0].zero_deg",
+        "chassis_cmd_recv.mode_flags", "chassis_cmd_recv.gimbal_yaw_cdeg",
         "s_in.q[0]", "s_out.q_star[0]", "s_out.dbg.f_att[0]", "Chassis_IMU_data",
         "hip[0]", "hip[3]", "driven[0]", "driven[3]", "hcan1", "hcan2",
       ].filter((k) => !curElf.symbols[k]);
       assert.strictEqual(missingCh.length, 0, `Missing Chassis DWARF symbols: ${missingCh}`);
+      assert.strictEqual(curElf.symbols["chassis_cmd_recv.mode_flags"].type, "u8");
+      assert.strictEqual(curElf.symbols["chassis_cmd_recv.gimbal_yaw_cdeg"].type, "i16");
       console.log(`  CHASSIS bundled ELF+cache (no arm tools needed): syms=${Object.keys(curElf.symbols).length}, INS_PITCH_off=${curElf.offsets.INS_PITCH}`);
     }
   }
@@ -1403,7 +1406,17 @@ async function main() {
   assert(fs.existsSync(path.join(ROOT, "plans/MINIMAL_SYSTEM_GUIDE.md")), "plans/MINIMAL_SYSTEM_GUIDE.md must exist");
   const calSrc = fs.readFileSync(path.join(ROOT, "backend/calibrator.js"), "utf8");
   assert(calSrc.includes("elapsedMs: now - sweepStartMs") && calSrc.includes("targetZ: Number(cmdZ.toFixed(3))"), "calibrator.js progress events must include elapsedMs & live telemetry metric");
-  console.log("  OK smiling icon assets, dual-mode Youth/Full UI, collapsible sidebar, Task Focus HUD, ocean effect & DPI launcher checks");
+  // V1/V2 chassis_cmd_recv compatibility (mode_flags bit0..1 + gimbal_yaw_cdeg * 0.01 deg)
+  assert.strictEqual(cal.extractChassisMode({ "chassis_cmd_recv.chassis_mode": 2 }), 2);
+  assert.strictEqual(cal.extractChassisMode({ "chassis_cmd_recv.mode_flags": 0x10 }), 0); // ZERO_FORCE + align bit
+  assert.strictEqual(cal.extractChassisMode({ "chassis_cmd_recv.mode_flags": 0x1d }), 1); // FOLLOW + leglen=3 + align
+  assert.strictEqual(cal.extractChassisMode({ "chassis_cmd_recv.mode_flags": 0x06 }), 2); // ROTATE + leglen=1
+  assert.strictEqual(cal.extractChassisMode({}), undefined);
+  assert.strictEqual(cal.extractChassisGimbalYawDeg({ "chassis_cmd_recv.gimbal_yaw": -45.5 }), -45.5);
+  assert(Math.abs(cal.extractChassisGimbalYawDeg({ "chassis_cmd_recv.gimbal_yaw_cdeg": -9025 }) - (-90.25)) < 1e-6);
+  assert.strictEqual(cal.extractChassisGimbalYawDeg({}), undefined);
+  assert(appV12.includes("chassis_cmd_recv.gimbal_yaw_cdeg"), "app.js must support V2 gimbal_yaw_cdeg scope fallback");
+  console.log("  OK smiling icon assets, dual-mode Youth/Full UI, collapsible sidebar, Task Focus HUD, ocean effect, V2 chassis_cmd_recv compat & DPI launcher checks");
 
   console.log("\nALL OFFLINE VERIFICATION CHECKS PASSED!");
 }

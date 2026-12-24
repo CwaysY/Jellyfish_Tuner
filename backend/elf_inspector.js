@@ -86,8 +86,10 @@ const CHASSIS_EXPRS = [
   "s_slope_p_lpf",
   "s_slope_r_lpf",
   "chassis_cmd_recv.chassis_mode",
+  "chassis_cmd_recv.mode_flags",
   "chassis_cmd_recv.delta_leglen",
   "chassis_cmd_recv.gimbal_yaw",
+  "chassis_cmd_recv.gimbal_yaw_cdeg",
   "s_in.theta",
   "s_in.phi",
   "s_in.wx",
@@ -339,7 +341,7 @@ function inspectElf(elfPath, tools) {
   if (fs.existsSync(cacheFile)) {
     try {
       const cached = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
-      if (cached.sha256 === sha256 && cached.schema === 9) {
+      if (cached.sha256 === sha256 && cached.schema === 10) {
         return { ...cached, elfPath, mtimeMs: stat.mtimeMs };
       }
     } catch { /* rebuild cache */ }
@@ -415,7 +417,7 @@ function inspectElf(elfPath, tools) {
   }
 
   const result = {
-    schema: 9,
+    schema: 10,
     elfPath,
     size: stat.size,
     mtimeMs: stat.mtimeMs,
