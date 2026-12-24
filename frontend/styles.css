@@ -53,16 +53,17 @@ code { font-family: var(--mono); background: #212530; padding: 1px 5px; border-r
 }
 .brand:hover .brand-logo:not(.is-wiggling) { transform: translateY(-1.5px) scale(1.06); }
 .brand-logo.is-wiggling {
-  animation: brandJellyWiggle 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: brandJellyWiggle 1.15s cubic-bezier(0.37, 0, 0.63, 1) forwards;
 }
 @keyframes brandJellyWiggle {
-  0%   { transform: scale(1) rotate(0deg); filter: drop-shadow(0 0 6px rgba(211, 155, 232, 0.38)); }
-  14%  { transform: scale(1.62) rotate(-14deg); filter: drop-shadow(0 0 18px rgba(216, 180, 254, 0.95)) drop-shadow(0 0 28px rgba(56, 189, 248, 0.55)); }
-  30%  { transform: scale(1.68) rotate(14deg); }
-  46%  { transform: scale(1.62) rotate(-12deg); }
-  62%  { transform: scale(1.56) rotate(12deg); }
-  80%  { transform: scale(1.2) rotate(-4deg); }
-  100% { transform: scale(1) rotate(0deg); filter: drop-shadow(0 0 6px rgba(211, 155, 232, 0.38)); }
+  0%   { transform: scale(1, 1) rotate(0deg); filter: drop-shadow(0 0 6px rgba(211, 155, 232, 0.38)); }
+  14%  { transform: scale(1.36, 1.14) rotate(-5.5deg); filter: drop-shadow(0 0 14px rgba(216, 180, 254, 0.85)) drop-shadow(0 0 22px rgba(56, 189, 248, 0.42)); }
+  28%  { transform: scale(1.18, 1.38) rotate(5deg); }
+  44%  { transform: scale(1.30, 1.18) rotate(-3.2deg); }
+  58%  { transform: scale(1.16, 1.28) rotate(2.4deg); }
+  72%  { transform: scale(1.12, 1.05) rotate(-1.1deg); }
+  86%  { transform: scale(0.98, 1.03) rotate(0.4deg); }
+  100% { transform: scale(1, 1) rotate(0deg); filter: drop-shadow(0 0 6px rgba(211, 155, 232, 0.38)); }
 }
 .brand-title { font-weight: 800; font-size: 1.02rem; letter-spacing: 0.9px; color: #fff; white-space: nowrap; }
 .brand-sub { font-size: 0.66rem; letter-spacing: 0.45px; color: var(--gold); white-space: nowrap; }

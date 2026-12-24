@@ -5007,7 +5007,7 @@ $("brandJellyLogo")?.addEventListener("dblclick", () => {
   brandJellyWiggleTimer = setTimeout(() => {
     logo.classList.remove("is-wiggling");
     brandJellyWiggleTimer = 0;
-  }, 980);
+  }, 1180);
 });
 $("btnToggleSidebar")?.addEventListener("click", () => {
   setSidebarCollapsed(!state.sidebarCollapsed, { save: true });
