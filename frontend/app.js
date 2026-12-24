@@ -56,6 +56,8 @@ const state = {
 const FONT_STORAGE_KEY = "jft_ui_font";
 const FONT_SIZE_KEY = "jft_font_size_px";
 const FONT_AUTO_KEY = "jft_font_auto";
+const FONT_MIN_PX = 12;
+const FONT_MAX_PX = 28;
 const UI_MODE_KEY = "jft_ui_mode";
 const SIDEBAR_COLLAPSED_KEY = "jft_sidebar_collapsed";
 const LATIN_UI_FONT_CANDIDATES = ["Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Inter", "Roboto"];
@@ -91,7 +93,7 @@ function getCanvasMonoFont(sizePx = 12) {
 }
 
 function applyFontSizePx(rawPx, { save = true, redraw = true } = {}) {
-  const px = Math.max(12, Math.min(20, Math.round(Number(rawPx) || 14)));
+  const px = Math.max(FONT_MIN_PX, Math.min(FONT_MAX_PX, Math.round(Number(rawPx) || 14)));
   state.fontSizePx = px;
   state.fontScale = px / 14;
   state.graphRowHeight = Math.max(28, Math.round(28 * state.fontScale));
@@ -228,24 +230,30 @@ function initSystemFonts() {
   let savedPx = 14;
   try {
     const raw = Number(localStorage.getItem(FONT_SIZE_KEY));
-    if (Number.isFinite(raw) && raw >= 12 && raw <= 20) savedPx = raw;
+    if (Number.isFinite(raw) && raw >= FONT_MIN_PX && raw <= FONT_MAX_PX) savedPx = raw;
   } catch {}
   applyFontSizePx(savedPx, { save: false, redraw: false });
 }
 
-function computeAutoFontSizePx() {
+function computeAutoFontSizePx(mode = state.uiMode) {
   const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
   const vh = window.innerHeight || document.documentElement.clientHeight || 720;
-  if (vw <= 1080 || vh <= 640) return 12;
-  if (vw <= 1360 || vh <= 760) return 13;
-  if (vw <= 1980) return 14;
-  if (vw <= 2700) return 15;
-  return 16;
+  let base = 14;
+  if (vw <= 1080 || vh <= 640) base = 12;
+  else if (vw <= 1360 || vh <= 760) base = 13;
+  else if (vw <= 1980) base = 14;
+  else if (vw <= 2700) base = 15;
+  else base = 16;
+  // Youth / Lite mode uses a larger default font so mechanical teammates can read motor/comm cards from a distance.
+  if (mode === "youth") {
+    return Math.max(15, Math.min(22, base + 3));
+  }
+  return base;
 }
 
 function applyAutoFontSizeIfEnabled({ redraw = true } = {}) {
   if (!state.autoFontSize) return;
-  const autoPx = computeAutoFontSizePx();
+  const autoPx = computeAutoFontSizePx(state.uiMode);
   if (autoPx !== state.fontSizePx || redraw) {
     applyFontSizePx(autoPx, { save: false, redraw });
   }
@@ -268,6 +276,10 @@ function setUiMode(mode, { save = true, notify = false } = {}) {
   });
   if (save) {
     try { localStorage.setItem(UI_MODE_KEY, next); } catch {}
+  }
+  if (state.autoFontSize) {
+    applyFontSizePx(computeAutoFontSizePx(next), { save: false, redraw: false });
+    syncAutoFontBtn();
   }
   if (next === "youth") {
     renderYouthDashboard();
@@ -4571,17 +4583,13 @@ function renderToolchainModal() {
         `Toolchain warning: ${parts.join("; ")}. You can still continue, but the related action may fail; configure a toolchain folder below if needed.`
       );
     } else if (toolchainState.pendingRunner) {
-      banner.className = "banner";
-      banner.style.borderColor = "var(--green)";
-      banner.style.color = "#bbf7d0";
+      banner.className = "banner ok";
       banner.textContent = tl(
         "✔ 当前操作所需工具链已就绪！可按需自动写入环境变量，或直接点击【保存并继续执行】。",
         "✔ Toolchain required for this action is ready! You can configure Windows PATH below or click Save & Continue."
       );
     } else {
-      banner.className = "banner";
-      banner.style.borderColor = "var(--green)";
-      banner.style.color = "#bbf7d0";
+      banner.className = "banner ok";
       banner.textContent = tl("✔ 观测/烧录/编译所需工具链已就绪。", "✔ Toolchain required for observe/flash/build is ready.");
     }
   }
@@ -4984,6 +4992,22 @@ document.querySelectorAll("[data-ui-mode-opt]").forEach((btn) => {
   btn.addEventListener("click", () => {
     setUiMode(btn.dataset.uiModeOpt, { save: true, notify: true });
   });
+});
+let brandJellyWiggleTimer = 0;
+$("brandJellyLogo")?.addEventListener("dblclick", () => {
+  const logo = $("brandJellyLogo");
+  if (!logo) return;
+  if (brandJellyWiggleTimer) {
+    clearTimeout(brandJellyWiggleTimer);
+    brandJellyWiggleTimer = 0;
+  }
+  logo.classList.remove("is-wiggling");
+  void logo.offsetWidth;
+  logo.classList.add("is-wiggling");
+  brandJellyWiggleTimer = setTimeout(() => {
+    logo.classList.remove("is-wiggling");
+    brandJellyWiggleTimer = 0;
+  }, 980);
 });
 $("btnToggleSidebar")?.addEventListener("click", () => {
   setSidebarCollapsed(!state.sidebarCollapsed, { save: true });

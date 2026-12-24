@@ -1393,6 +1393,11 @@ async function main() {
   assert(appV12.includes("triggerOceanJellyfishFlash") && appV12.includes("renderYouthDashboard") && appV12.includes("updateTaskFocusHud") && appV12.includes("ResizeObserver"), "app.js must implement ocean flash, youth dashboard, task HUD & ResizeObserver");
   assert(i18nV12.includes('"mode.youth"') && i18nV12.includes('"hud.calibrating"') && i18nV12.includes('"youth.comm_title"'), "i18n.js must include new bilingual keys");
   assert(launcherCs.includes("SetProcessDpiAwarenessContext") && launcherCs.includes("window_placement") && launcherCs.includes("WorkingArea"), "launcher.cs must enable PerMonitorV2 DPI & clean stale monitor bounds");
+  assert(idxV12.includes('id="rngFontSize" type="range" min="12" max="28"'), "index.html font size slider must support up to 28px");
+  assert(appV12.includes("FONT_MAX_PX = 28") && appV12.includes('if (mode === "youth")'), "app.js must cap font size at 28px and enlarge Youth default");
+  assert(cssV12.includes(".banner.ok") && cssV12.includes("border-collapse: separate"), "styles.css must style .banner.ok and separate table borders for sticky header alignment");
+  assert(idxV12.includes("toolchain-table-box"), "index.html toolchain modal must use toolchain-table-box class");
+  assert(idxV12.includes('id="brandJellyLogo"') && cssV12.includes("@keyframes brandJellyWiggle") && appV12.includes("brandJellyWiggleTimer"), "brand jellyfish double-click wiggle animation must be wired");
   const calSrc = fs.readFileSync(path.join(ROOT, "backend/calibrator.js"), "utf8");
   assert(calSrc.includes("elapsedMs: now - sweepStartMs") && calSrc.includes("targetZ: Number(cmdZ.toFixed(3))"), "calibrator.js progress events must include elapsedMs & live telemetry metric");
   console.log("  OK smiling icon assets, dual-mode Youth/Full UI, collapsible sidebar, Task Focus HUD, ocean effect & DPI launcher checks");

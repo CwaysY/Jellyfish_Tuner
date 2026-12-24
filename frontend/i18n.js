@@ -66,6 +66,8 @@
       "set.mode_lbl": "界面模式 / UI Mode",
       "set.mode_desc": "机械速查推荐「青春版」（仅电机与通信）；研发调试推荐「完整版」",
       "set.size_auto": "自动适配屏幕",
+      "set.size_xxl": "特大 22px",
+      "set.size_max": "巨字 26px",
 
       "dash.title": "设备仪表盘 & 编译烧录",
       "dash.desc": "实时无侵入 SWD 遥测监视、ELF ↔ MCU 身份签名校验；切换宏 + 编译并烧录会自动调用 VS Code (cube-cmake) 编译 build/Debug",
@@ -333,6 +335,8 @@
       "set.mode_lbl": "UI Mode",
       "set.mode_desc": "Lite mode shows only motors & comm (ideal for mechanical quick-check); Full shows all tools",
       "set.size_auto": "Auto Display",
+      "set.size_xxl": "2XL 22px",
+      "set.size_max": "Max 26px",
 
       "dash.title": "Device Dashboard & Build/Flash",
       "dash.desc": "Non-intrusive SWD live telemetry, ELF ↔ MCU identity verification; Build & Flash invokes VS Code STM32Cube (cube-cmake) to build build/Debug automatically",

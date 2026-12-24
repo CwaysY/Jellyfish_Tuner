@@ -140,7 +140,7 @@
     <!-- Top Armoury Command Bar -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-logo" aria-hidden="true">
+        <div class="brand-logo" id="brandJellyLogo" title="双击水母摇摆一下~" aria-hidden="true">
           <svg viewBox="0 0 64 64" width="36" height="36">
             <defs>
               <radialGradient id="brandJellyBell" cx="42%" cy="32%" r="66%">
@@ -928,13 +928,15 @@
             <span id="lblFontSizeVal" class="pill pill-gold">14 px (100%)</span>
           </div>
           <div class="font-size-bar">
-            <input id="rngFontSize" type="range" min="12" max="20" step="1" value="14" />
+            <input id="rngFontSize" type="range" min="12" max="28" step="1" value="14" />
             <div class="btn-row">
               <button type="button" class="btn btn-sm btn-ghost" id="btnFontAuto" data-i18n="set.size_auto">自动适配屏幕</button>
               <button type="button" class="btn btn-sm btn-ghost" data-font-preset="12" data-i18n="set.size_compact">紧凑 12px</button>
               <button type="button" class="btn btn-sm btn-ghost" data-font-preset="14" data-i18n="set.size_default">标准 14px</button>
               <button type="button" class="btn btn-sm btn-ghost" data-font-preset="16" data-i18n="set.size_large">放大 16px</button>
               <button type="button" class="btn btn-sm btn-ghost" data-font-preset="18" data-i18n="set.size_xl">超大 18px</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-font-preset="22" data-i18n="set.size_xxl">特大 22px</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-font-preset="26" data-i18n="set.size_max">巨字 26px</button>
             </div>
           </div>
         </div>
@@ -992,7 +994,7 @@
           <div id="toolchainScanNote" class="mini-note hidden"></div>
         </div>
 
-        <div class="table-box scroll">
+        <div class="table-box scroll toolchain-table-box">
           <table class="rog-tbl toolchain-tbl">
             <thead>
               <tr>
