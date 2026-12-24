@@ -215,7 +215,23 @@ namespace JellyfishSetup
             cfg["startupConfigured"] = true;
             cfg["openGitHubOnStart"] = !opt.SkipGitHub;
 
-            File.WriteAllText(cfgPath, PrettyJson(ser.Serialize(cfg)), Encoding.UTF8);
+            // Write UTF-8 WITHOUT BOM so Node.js JSON.parse never fails on Windows .NET Encoding.UTF8 BOM.
+            File.WriteAllText(cfgPath, PrettyJson(ser.Serialize(cfg)), new UTF8Encoding(false));
+        }
+
+        public static string NormalizeInstallDir(string chosen)
+        {
+            string trimmed = (chosen ?? "").Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.IsNullOrEmpty(trimmed)) return "";
+            // Preserve drive roots like "D:" -> "D:\JellyfishTuner"
+            if (trimmed.Length == 2 && trimmed[1] == ':')
+            {
+                return trimmed + Path.DirectorySeparatorChar + "JellyfishTuner";
+            }
+            string leaf = Path.GetFileName(trimmed);
+            if (string.Equals(leaf, "JellyfishTuner", StringComparison.OrdinalIgnoreCase)) return trimmed;
+            if (File.Exists(Path.Combine(trimmed, "JellyfishTuner.exe"))) return trimmed;
+            return Path.Combine(trimmed, "JellyfishTuner");
         }
 
         private static string PrettyJson(string json)
@@ -326,6 +342,7 @@ namespace JellyfishSetup
     internal sealed class SetupForm : Form
     {
         private readonly TextBox _txtDir;
+        private readonly Label _lblDirHint;
         private readonly RadioButton _rbFull, _rbYouth;
         private readonly RadioButton _rbZh, _rbEn;
         private readonly RadioButton _rbGhSkip, _rbGhLogin;
@@ -341,12 +358,14 @@ namespace JellyfishSetup
             Text = "Jellyfish Tuner 安装与启动配置";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
+            ShowIcon = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(580, 500);
+            ClientSize = new Size(580, 520);
             BackColor = Color.FromArgb(11, 12, 16);
             ForeColor = Color.FromArgb(241, 245, 249);
             Font = new Font("Microsoft YaHei UI", 9.5f);
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            Icon appIcon = null;
+            try { appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             Color cardBg = Color.FromArgb(20, 23, 31);
             Color border = Color.FromArgb(46, 54, 72);
@@ -356,7 +375,7 @@ namespace JellyfishSetup
             var hdr = new Panel { Left = 0, Top = 0, Width = 580, Height = 72, BackColor = Color.FromArgb(16, 18, 26) };
             var accent = new Panel { Left = 0, Top = 70, Width = 580, Height = 2, BackColor = gold };
             var pic = new PictureBox { Left = 20, Top = 14, Width = 44, Height = 44, SizeMode = PictureBoxSizeMode.Zoom };
-            try { if (Icon != null) pic.Image = Icon.ToBitmap(); } catch { }
+            try { if (appIcon != null) pic.Image = appIcon.ToBitmap(); } catch { }
             var title = new Label { Left = 76, Top = 14, AutoSize = true, Text = "Jellyfish Tuner 安装向导", Font = new Font("Microsoft YaHei UI", 13.5f, FontStyle.Bold), ForeColor = Color.White };
             string localZip = InstallerCore.FindLocalPayloadZip();
             var sub = new Label
@@ -383,18 +402,31 @@ namespace JellyfishSetup
             _btnBrowse.FlatAppearance.BorderColor = border;
             _btnBrowse.Click += delegate
             {
-                using (var dlg = new FolderBrowserDialog { Description = "选择 Jellyfish Tuner 安装目录", SelectedPath = _txtDir.Text })
+                using (var dlg = new FolderBrowserDialog { Description = "选择父目录（将自动在其中新建 JellyfishTuner 子文件夹）", SelectedPath = _txtDir.Text })
                 {
                     if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
                     {
-                        _txtDir.Text = dlg.SelectedPath;
+                        _txtDir.Text = InstallerCore.NormalizeInstallDir(dlg.SelectedPath);
                     }
                 }
             };
-            Controls.AddRange(new Control[] { lblDir, _txtDir, _btnBrowse });
+            _lblDirHint = new Label
+            {
+                Left = 24, Top = 141, Width = 532, Height = 16, ForeColor = dim, Font = new Font("Microsoft YaHei UI", 8f),
+                Text = "选择任意目录时将自动新建 JellyfishTuner 子文件夹，防止文件散落。"
+            };
+            _txtDir.TextChanged += delegate
+            {
+                string norm = InstallerCore.NormalizeInstallDir(_txtDir.Text);
+                if (!string.IsNullOrEmpty(norm))
+                {
+                    _lblDirHint.Text = "实际安装位置：" + norm + "（自动防止文件散落）";
+                }
+            };
+            Controls.AddRange(new Control[] { lblDir, _txtDir, _btnBrowse, _lblDirHint });
 
             // Group 1: Default Launch Mode
-            var grpMode = MakeCard(24, 150, 532, 66, cardBg, border);
+            var grpMode = MakeCard(24, 166, 532, 66, cardBg, border);
             grpMode.Controls.Add(new Label { Left = 14, Top = 9, AutoSize = true, Text = "1. 默认启动版本（上位机顶栏可临时切换，设置中可修改默认项）", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold) });
             _rbFull = new RadioButton { Left = 16, Top = 35, AutoSize = true, Text = "完整版 (Full · 烧录 / 标定 / 示波器 / Git)", Checked = true, ForeColor = Color.White };
             _rbYouth = new RadioButton { Left = 310, Top = 35, AutoSize = true, Text = "青春版 (Lite · 仅电机与通信)", ForeColor = Color.White };
@@ -402,7 +434,7 @@ namespace JellyfishSetup
             Controls.Add(grpMode);
 
             // Group 2: Language
-            var grpLang = MakeCard(24, 226, 532, 62, cardBg, border);
+            var grpLang = MakeCard(24, 242, 532, 62, cardBg, border);
             grpLang.Controls.Add(new Label { Left = 14, Top = 8, AutoSize = true, Text = "2. 界面语言", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold) });
             _rbZh = new RadioButton { Left = 16, Top = 32, AutoSize = true, Text = "简体中文（默认）", Checked = true, ForeColor = Color.White };
             _rbEn = new RadioButton { Left = 220, Top = 32, AutoSize = true, Text = "English", ForeColor = Color.White };
@@ -410,22 +442,22 @@ namespace JellyfishSetup
             Controls.Add(grpLang);
 
             // Group 3: GitHub login
-            var grpGh = MakeCard(24, 298, 532, 64, cardBg, border);
+            var grpGh = MakeCard(24, 314, 532, 64, cardBg, border);
             grpGh.Controls.Add(new Label { Left = 14, Top = 8, AutoSize = true, Text = "3. GitHub 登录（可选）", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold) });
             _rbGhSkip = new RadioButton { Left = 16, Top = 33, AutoSize = true, Text = "跳过登录（推荐机械/硬件同学）", Checked = true, ForeColor = Color.White };
             _rbGhLogin = new RadioButton { Left = 285, Top = 33, AutoSize = true, Text = "首次打开前往登录 GitHub", ForeColor = Color.White };
             grpGh.Controls.AddRange(new Control[] { _rbGhSkip, _rbGhLogin });
             Controls.Add(grpGh);
 
-            _chkShortcut = new CheckBox { Left = 26, Top = 374, AutoSize = true, Text = "创建桌面快捷方式", Checked = true, ForeColor = dim };
-            _chkLaunch = new CheckBox { Left = 200, Top = 374, AutoSize = true, Text = "安装完成后立即启动 Jellyfish Tuner", Checked = true, ForeColor = dim };
+            _chkShortcut = new CheckBox { Left = 26, Top = 390, AutoSize = true, Text = "创建桌面快捷方式", Checked = true, ForeColor = dim };
+            _chkLaunch = new CheckBox { Left = 200, Top = 390, AutoSize = true, Text = "安装完成后立即启动 Jellyfish Tuner", Checked = true, ForeColor = dim };
             Controls.AddRange(new Control[] { _chkShortcut, _chkLaunch });
 
-            _lblStatus = new Label { Left = 24, Top = 404, Width = 532, Height = 20, Text = "准备就绪，点击「立即安装」开始。", ForeColor = dim, Font = new Font("Microsoft YaHei UI", 8.5f) };
-            _progress = new ProgressBar { Left = 24, Top = 426, Width = 532, Height = 16, Minimum = 0, Maximum = 100, Value = 0 };
+            _lblStatus = new Label { Left = 24, Top = 420, Width = 532, Height = 20, Text = "准备就绪，点击「立即安装」开始。", ForeColor = dim, Font = new Font("Microsoft YaHei UI", 8.5f) };
+            _progress = new ProgressBar { Left = 24, Top = 442, Width = 532, Height = 16, Minimum = 0, Maximum = 100, Value = 0 };
             Controls.AddRange(new Control[] { _lblStatus, _progress });
 
-            _btnCancel = new Button { Left = 358, Top = 454, Width = 92, Height = 32, Text = "取消", FlatStyle = FlatStyle.Flat, BackColor = cardBg, ForeColor = Color.White };
+            _btnCancel = new Button { Left = 358, Top = 472, Width = 92, Height = 32, Text = "取消", FlatStyle = FlatStyle.Flat, BackColor = cardBg, ForeColor = Color.White };
             _btnCancel.FlatAppearance.BorderColor = border;
             _btnCancel.Click += delegate
             {
@@ -433,7 +465,7 @@ namespace JellyfishSetup
                 else Close();
             };
 
-            _btnInstall = new Button { Left = 460, Top = 454, Width = 96, Height = 32, Text = "立即安装", FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(184, 131, 50), ForeColor = Color.White, Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold) };
+            _btnInstall = new Button { Left = 460, Top = 472, Width = 96, Height = 32, Text = "立即安装", FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(184, 131, 50), ForeColor = Color.White, Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold) };
             _btnInstall.FlatAppearance.BorderColor = Color.FromArgb(234, 179, 8);
             _btnInstall.Click += async delegate { await StartInstallAsync(); };
             Controls.AddRange(new Control[] { _btnCancel, _btnInstall });
@@ -454,12 +486,13 @@ namespace JellyfishSetup
 
         private async Task StartInstallAsync()
         {
-            string dir = (_txtDir.Text ?? "").Trim();
+            string dir = InstallerCore.NormalizeInstallDir(_txtDir.Text);
             if (string.IsNullOrEmpty(dir))
             {
                 MessageBox.Show(this, "请先选择有效的安装目录。", "Jellyfish Tuner 安装向导", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            _txtDir.Text = dir;
             var opt = new SetupOptions
             {
                 InstallDir = dir,

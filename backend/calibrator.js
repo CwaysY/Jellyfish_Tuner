@@ -1442,7 +1442,7 @@ class TunerEngine extends EventEmitter {
   constructor(configPath) {
     super();
     this.configPath = configPath;
-    this.config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    this.config = JSON.parse(fs.readFileSync(configPath, "utf8").replace(/^\uFEFF/, ""));
     this.session = new OpenOcdSession(this.config.openocdExe);
     this.session.onLog = (line) => this.emit("log", { src: "openocd", text: line });
     this.session.onDisconnect = (err) => {

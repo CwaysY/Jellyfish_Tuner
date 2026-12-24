@@ -1431,7 +1431,12 @@ async function main() {
   assert(fs.existsSync(path.join(ROOT, "bin/setup_wizard.cs")), "bin/setup_wizard.cs must exist");
   assert(fs.existsSync(path.join(ROOT, "scripts/package_release.ps1")), "scripts/package_release.ps1 must exist");
   assert(readmeSrc.includes("https://github.com/CwaysY/Jellyfish_Tuner/releases/latest"), "README.md must link directly to GitHub Releases");
-  console.log("  OK startup preferences API, first-run wizard, setup_wizard.cs, package_release.ps1 & README release link");
+  const setupCs = fs.readFileSync(path.join(ROOT, "bin/setup_wizard.cs"), "utf8");
+  const calBomSrc = fs.readFileSync(path.join(ROOT, "backend/calibrator.js"), "utf8");
+  assert(setupCs.includes("new UTF8Encoding(false)"), "setup_wizard.cs must write config.json without UTF-8 BOM");
+  assert(setupCs.includes("ShowIcon = false") && setupCs.includes("NormalizeInstallDir"), "setup_wizard.cs must hide title-bar mini icon and auto-create JellyfishTuner subfolder");
+  assert(calBomSrc.includes('.replace(/^\\uFEFF/, "")'), "calibrator.js must strip optional UTF-8 BOM before JSON.parse");
+  console.log("  OK startup preferences API, first-run wizard, setup_wizard.cs (no-BOM/subfolder/single-icon), package_release.ps1 & README release link");
 
   console.log("\nALL OFFLINE VERIFICATION CHECKS PASSED!");
 }
