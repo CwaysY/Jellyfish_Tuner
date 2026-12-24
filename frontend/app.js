@@ -2114,7 +2114,7 @@ function renderStandbyGauges(board) {
       parts.push(`
         <div>
           <div class="motor-subhead"><span>${tl("云台外置姿态传感器 (DM-IMU-L1)", "Gimbal External IMU (DM-IMU-L1)")}</span><span>${tl("CAN 在线状态 · 上报模式 · 欧拉角 · 角速度 · 帧率", "CAN Online · Mode · Euler · Gyro · Hz")}</span></div>
-          <div class="motor-grid">${renderDmImuCard(dmImu, connected)}</div>
+          <div class="motor-grid one-wide">${renderDmImuCard(dmImu, connected)}</div>
         </div>
       `);
     }
