@@ -1,0 +1,1079 @@
+{
+  "schema": 10,
+  "elfPath": "D:\\Common_Project\\suspension_infantry\\build\\Debug\\basic_framework.elf",
+  "size": 2722084,
+  "mtimeMs": 1798123294568.8145,
+  "sha256": "2dea238d5711f105b664c71d33f9d4199fc9378d395c547efbb34eae3608d3a5",
+  "fwIdentity": {
+    "magic": "0x4A465431",
+    "boardType": 1,
+    "boardName": "CHASSIS",
+    "carType": 1,
+    "carName": "SENTRY",
+    "tag": "sentry",
+    "date": "Dec 24 2026",
+    "time": "22:41:32",
+    "rawHex": "3154464a0101000073656e747279000000000000000000004465632032342032303236000000000032323a34313a33320000000000000000"
+  },
+  "symbols": {
+    "g_fw_identity": {
+      "addr": 536871392,
+      "size": 56,
+      "hex": "0x200001e0",
+      "type": "blob",
+      "cType": "volatile FwIdentity_s *",
+      "writable": true
+    },
+    "g_fw_id_check": {
+      "addr": 536905476,
+      "size": 4,
+      "hex": "0x20008704",
+      "type": "u32",
+      "cType": "volatile uint32_t *",
+      "writable": true
+    },
+    "hcan1": {
+      "addr": 536894460,
+      "size": 40,
+      "hex": "0x20005bfc",
+      "type": "blob",
+      "cType": "CAN_HandleTypeDef *",
+      "writable": true
+    },
+    "hcan2": {
+      "addr": 536894420,
+      "size": 40,
+      "hex": "0x20005bd4",
+      "type": "blob",
+      "cType": "CAN_HandleTypeDef *",
+      "writable": true
+    },
+    "g_chassis_calib_cmd": {
+      "addr": 536904265,
+      "size": 1,
+      "hex": "0x20008249",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_tau_arm_sweep_en": {
+      "addr": 536904267,
+      "size": 1,
+      "hex": "0x2000824b",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_tau_arm_sweep_idx": {
+      "addr": 536904266,
+      "size": 1,
+      "hex": "0x2000824a",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "LEG_CALIB[0].zero_deg": {
+      "addr": 536871288,
+      "size": 4,
+      "hex": "0x20000178",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "LEG_CALIB[1].zero_deg": {
+      "addr": 536871296,
+      "size": 4,
+      "hex": "0x20000180",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "LEG_CALIB[2].zero_deg": {
+      "addr": 536871304,
+      "size": 4,
+      "hex": "0x20000188",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "LEG_CALIB[3].zero_deg": {
+      "addr": 536871312,
+      "size": 4,
+      "hex": "0x20000190",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "LEG_CALIB[0].hip_sign": {
+      "addr": 536871292,
+      "size": 1,
+      "hex": "0x2000017c",
+      "type": "i8",
+      "cType": "int8_t *",
+      "writable": true
+    },
+    "LEG_CALIB[0].wheel_sign": {
+      "addr": 536871293,
+      "size": 1,
+      "hex": "0x2000017d",
+      "type": "i8",
+      "cType": "int8_t *",
+      "writable": true
+    },
+    "s_state": {
+      "addr": 536905368,
+      "size": 1,
+      "hex": "0x20008698",
+      "type": "u8",
+      "cType": "leg_state_e *",
+      "writable": true
+    },
+    "s_z_t": {
+      "addr": 536904888,
+      "size": 4,
+      "hex": "0x200084b8",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_z": {
+      "addr": 536905036,
+      "size": 4,
+      "hex": "0x2000854c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_theta_eff": {
+      "addr": 536905060,
+      "size": 4,
+      "hex": "0x20008564",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_phi_eff": {
+      "addr": 536905056,
+      "size": 4,
+      "hex": "0x20008560",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_slope_p_lpf": {
+      "addr": 536905032,
+      "size": 4,
+      "hex": "0x20008548",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_slope_r_lpf": {
+      "addr": 536905028,
+      "size": 4,
+      "hex": "0x20008544",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "chassis_cmd_recv.mode_flags": {
+      "addr": 536904928,
+      "size": 1,
+      "hex": "0x200084e0",
+      "type": "u8",
+      "cType": "uint8_t *",
+      "writable": true
+    },
+    "chassis_cmd_recv.delta_leglen": {
+      "addr": 536904929,
+      "size": 1,
+      "hex": "0x200084e1",
+      "type": "i8",
+      "cType": "int8_t *",
+      "writable": true
+    },
+    "chassis_cmd_recv.gimbal_yaw_cdeg": {
+      "addr": 536904924,
+      "size": 2,
+      "hex": "0x200084dc",
+      "type": "i16",
+      "cType": "int16_t *",
+      "writable": true
+    },
+    "s_in.theta": {
+      "addr": 536904744,
+      "size": 4,
+      "hex": "0x20008428",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.phi": {
+      "addr": 536904748,
+      "size": 4,
+      "hex": "0x2000842c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.wx": {
+      "addr": 536904752,
+      "size": 4,
+      "hex": "0x20008430",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.wy": {
+      "addr": 536904756,
+      "size": 4,
+      "hex": "0x20008434",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.ax": {
+      "addr": 536904760,
+      "size": 4,
+      "hex": "0x20008438",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.ay": {
+      "addr": 536904764,
+      "size": 4,
+      "hex": "0x2000843c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.q[0]": {
+      "addr": 536904768,
+      "size": 4,
+      "hex": "0x20008440",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.q[1]": {
+      "addr": 536904772,
+      "size": 4,
+      "hex": "0x20008444",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.q[2]": {
+      "addr": 536904776,
+      "size": 4,
+      "hex": "0x20008448",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.q[3]": {
+      "addr": 536904780,
+      "size": 4,
+      "hex": "0x2000844c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.qd[0]": {
+      "addr": 536904784,
+      "size": 4,
+      "hex": "0x20008450",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.qd[1]": {
+      "addr": 536904788,
+      "size": 4,
+      "hex": "0x20008454",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.qd[2]": {
+      "addr": 536904792,
+      "size": 4,
+      "hex": "0x20008458",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.qd[3]": {
+      "addr": 536904796,
+      "size": 4,
+      "hex": "0x2000845c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.tau[0]": {
+      "addr": 536904800,
+      "size": 4,
+      "hex": "0x20008460",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.tau[1]": {
+      "addr": 536904804,
+      "size": 4,
+      "hex": "0x20008464",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.tau[2]": {
+      "addr": 536904808,
+      "size": 4,
+      "hex": "0x20008468",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.tau[3]": {
+      "addr": 536904812,
+      "size": 4,
+      "hex": "0x2000846c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.t_rotor[0]": {
+      "addr": 536904832,
+      "size": 4,
+      "hex": "0x20008480",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.t_rotor[1]": {
+      "addr": 536904836,
+      "size": 4,
+      "hex": "0x20008484",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.t_rotor[2]": {
+      "addr": 536904840,
+      "size": 4,
+      "hex": "0x20008488",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_in.t_rotor[3]": {
+      "addr": 536904844,
+      "size": 4,
+      "hex": "0x2000848c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.z": {
+      "addr": 536904492,
+      "size": 4,
+      "hex": "0x2000832c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.q_star[0]": {
+      "addr": 536904412,
+      "size": 4,
+      "hex": "0x200082dc",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.q_star[1]": {
+      "addr": 536904416,
+      "size": 4,
+      "hex": "0x200082e0",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.q_star[2]": {
+      "addr": 536904420,
+      "size": 4,
+      "hex": "0x200082e4",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.q_star[3]": {
+      "addr": 536904424,
+      "size": 4,
+      "hex": "0x200082e8",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.tau_ff[0]": {
+      "addr": 536904428,
+      "size": 4,
+      "hex": "0x200082ec",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.tau_ff[1]": {
+      "addr": 536904432,
+      "size": 4,
+      "hex": "0x200082f0",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.tau_ff[2]": {
+      "addr": 536904436,
+      "size": 4,
+      "hex": "0x200082f4",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.tau_ff[3]": {
+      "addr": 536904440,
+      "size": 4,
+      "hex": "0x200082f8",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.tau_imp[0]": {
+      "addr": 536904500,
+      "size": 4,
+      "hex": "0x20008334",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.tau_imp[1]": {
+      "addr": 536904504,
+      "size": 4,
+      "hex": "0x20008338",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.tau_imp[2]": {
+      "addr": 536904508,
+      "size": 4,
+      "hex": "0x2000833c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.tau_imp[3]": {
+      "addr": 536904512,
+      "size": 4,
+      "hex": "0x20008340",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.tau_cmd[0]": {
+      "addr": 536904516,
+      "size": 4,
+      "hex": "0x20008344",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.tau_cmd[1]": {
+      "addr": 536904520,
+      "size": 4,
+      "hex": "0x20008348",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.tau_cmd[2]": {
+      "addr": 536904524,
+      "size": 4,
+      "hex": "0x2000834c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.tau_cmd[3]": {
+      "addr": 536904528,
+      "size": 4,
+      "hex": "0x20008350",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.n_hat[0]": {
+      "addr": 536904444,
+      "size": 4,
+      "hex": "0x200082fc",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.n_hat[1]": {
+      "addr": 536904448,
+      "size": 4,
+      "hex": "0x20008300",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.n_hat[2]": {
+      "addr": 536904452,
+      "size": 4,
+      "hex": "0x20008304",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.n_hat[3]": {
+      "addr": 536904456,
+      "size": 4,
+      "hex": "0x20008308",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.conf[0]": {
+      "addr": 536904460,
+      "size": 4,
+      "hex": "0x2000830c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.conf[1]": {
+      "addr": 536904464,
+      "size": 4,
+      "hex": "0x20008310",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.conf[2]": {
+      "addr": 536904468,
+      "size": 4,
+      "hex": "0x20008314",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.conf[3]": {
+      "addr": 536904472,
+      "size": 4,
+      "hex": "0x20008318",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.q_load[0]": {
+      "addr": 536904476,
+      "size": 4,
+      "hex": "0x2000831c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.q_load[1]": {
+      "addr": 536904480,
+      "size": 4,
+      "hex": "0x20008320",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.q_load[2]": {
+      "addr": 536904484,
+      "size": 4,
+      "hex": "0x20008324",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.q_load[3]": {
+      "addr": 536904488,
+      "size": 4,
+      "hex": "0x20008328",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.nsum": {
+      "addr": 536904532,
+      "size": 4,
+      "hex": "0x20008354",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.ell[0]": {
+      "addr": 536904672,
+      "size": 4,
+      "hex": "0x200083e0",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.ell[1]": {
+      "addr": 536904676,
+      "size": 4,
+      "hex": "0x200083e4",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.ell[2]": {
+      "addr": 536904680,
+      "size": 4,
+      "hex": "0x200083e8",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.ell[3]": {
+      "addr": 536904684,
+      "size": 4,
+      "hex": "0x200083ec",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.f_att[0]": {
+      "addr": 536904704,
+      "size": 4,
+      "hex": "0x20008400",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.f_att[1]": {
+      "addr": 536904708,
+      "size": 4,
+      "hex": "0x20008404",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.f_att[2]": {
+      "addr": 536904712,
+      "size": 4,
+      "hex": "0x20008408",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.f_att[3]": {
+      "addr": 536904716,
+      "size": 4,
+      "hex": "0x2000840c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.slope_pitch": {
+      "addr": 536904604,
+      "size": 4,
+      "hex": "0x2000839c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.slope_roll": {
+      "addr": 536904608,
+      "size": 4,
+      "hex": "0x200083a0",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.z_managed": {
+      "addr": 536904628,
+      "size": 4,
+      "hex": "0x200083b4",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_out.dbg.motor_state[0]": {
+      "addr": 536904632,
+      "size": 1,
+      "hex": "0x200083b8",
+      "type": "u8",
+      "cType": "uint8_t *",
+      "writable": true
+    },
+    "s_out.dbg.motor_state[1]": {
+      "addr": 536904633,
+      "size": 1,
+      "hex": "0x200083b9",
+      "type": "u8",
+      "cType": "uint8_t *",
+      "writable": true
+    },
+    "s_out.dbg.motor_state[2]": {
+      "addr": 536904634,
+      "size": 1,
+      "hex": "0x200083ba",
+      "type": "u8",
+      "cType": "uint8_t *",
+      "writable": true
+    },
+    "s_out.dbg.motor_state[3]": {
+      "addr": 536904635,
+      "size": 1,
+      "hex": "0x200083bb",
+      "type": "u8",
+      "cType": "uint8_t *",
+      "writable": true
+    },
+    "s_Kv": {
+      "addr": 536871388,
+      "size": 4,
+      "hex": "0x200001dc",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_Dv": {
+      "addr": 536871384,
+      "size": 4,
+      "hex": "0x200001d8",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_att_kp_th": {
+      "addr": 536871380,
+      "size": 4,
+      "hex": "0x200001d4",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_att_ki_th": {
+      "addr": 536871376,
+      "size": 4,
+      "hex": "0x200001d0",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_att_kd_th": {
+      "addr": 536871372,
+      "size": 4,
+      "hex": "0x200001cc",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_att_kp_ph": {
+      "addr": 536871368,
+      "size": 4,
+      "hex": "0x200001c8",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_att_ki_ph": {
+      "addr": 536871364,
+      "size": 4,
+      "hex": "0x200001c4",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_att_kd_ph": {
+      "addr": 536871360,
+      "size": 4,
+      "hex": "0x200001c0",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_att_kq_th": {
+      "addr": 536871356,
+      "size": 4,
+      "hex": "0x200001bc",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_att_kqd_th": {
+      "addr": 536905376,
+      "size": 4,
+      "hex": "0x200086a0",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_att_kq_ph": {
+      "addr": 536871352,
+      "size": 4,
+      "hex": "0x200001b8",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_att_kqd_ph": {
+      "addr": 536905372,
+      "size": 4,
+      "hex": "0x2000869c",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_att_q_trim": {
+      "addr": 536871348,
+      "size": 4,
+      "hex": "0x200001b4",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_f_sus": {
+      "addr": 536871340,
+      "size": 4,
+      "hex": "0x200001ac",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_ff_acc_gain": {
+      "addr": 536871336,
+      "size": 4,
+      "hex": "0x200001a8",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_com_off": {
+      "addr": 536871332,
+      "size": 4,
+      "hex": "0x200001a4",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_half_x": {
+      "addr": 536871328,
+      "size": 4,
+      "hex": "0x200001a0",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_half_y": {
+      "addr": 536871324,
+      "size": 4,
+      "hex": "0x2000019c",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_terrain_level_gain": {
+      "addr": 536871320,
+      "size": 4,
+      "hex": "0x20000198",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_tunnel_align_ki": {
+      "addr": 536871284,
+      "size": 4,
+      "hex": "0x20000174",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_tunnel_align_i_max": {
+      "addr": 536871280,
+      "size": 4,
+      "hex": "0x20000170",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_tunnel_align_tol_deg": {
+      "addr": 536871276,
+      "size": 4,
+      "hex": "0x2000016c",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "Chassis_IMU_data": {
+      "addr": 536904968,
+      "size": 4,
+      "hex": "0x20008508",
+      "type": "u32",
+      "cType": "INS_t **",
+      "writable": true
+    },
+    "hip[0]": {
+      "addr": 536904936,
+      "size": 4,
+      "hex": "0x200084e8",
+      "type": "u32",
+      "cType": "DMMotorInstance **",
+      "writable": true
+    },
+    "hip[1]": {
+      "addr": 536904940,
+      "size": 4,
+      "hex": "0x200084ec",
+      "type": "u32",
+      "cType": "DMMotorInstance **",
+      "writable": true
+    },
+    "hip[2]": {
+      "addr": 536904944,
+      "size": 4,
+      "hex": "0x200084f0",
+      "type": "u32",
+      "cType": "DMMotorInstance **",
+      "writable": true
+    },
+    "hip[3]": {
+      "addr": 536904948,
+      "size": 4,
+      "hex": "0x200084f4",
+      "type": "u32",
+      "cType": "DMMotorInstance **",
+      "writable": true
+    },
+    "driven[0]": {
+      "addr": 536904952,
+      "size": 4,
+      "hex": "0x200084f8",
+      "type": "u32",
+      "cType": "DJIMotorInstance **",
+      "writable": true
+    },
+    "driven[1]": {
+      "addr": 536904956,
+      "size": 4,
+      "hex": "0x200084fc",
+      "type": "u32",
+      "cType": "DJIMotorInstance **",
+      "writable": true
+    },
+    "driven[2]": {
+      "addr": 536904960,
+      "size": 4,
+      "hex": "0x20008500",
+      "type": "u32",
+      "cType": "DJIMotorInstance **",
+      "writable": true
+    },
+    "driven[3]": {
+      "addr": 536904964,
+      "size": 4,
+      "hex": "0x20008504",
+      "type": "u32",
+      "cType": "DJIMotorInstance **",
+      "writable": true
+    },
+    "g_chassis_comm_test_req": {
+      "addr": 536904875,
+      "size": 1,
+      "hex": "0x200084ab",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_chassis_comm_test_ack": {
+      "addr": 536904874,
+      "size": 1,
+      "hex": "0x200084aa",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_chassis_comm_test_ok": {
+      "addr": 536904873,
+      "size": 1,
+      "hex": "0x200084a9",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_chassis_dual_online": {
+      "addr": 536904872,
+      "size": 1,
+      "hex": "0x200084a8",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_chassis_comm_rx_cnt": {
+      "addr": 536904868,
+      "size": 4,
+      "hex": "0x200084a4",
+      "type": "u32",
+      "cType": "volatile uint32_t *",
+      "writable": true
+    }
+  },
+  "offsets": {
+    "DM_ID": 0,
+    "DM_TORQUE": 24,
+    "DM_POS": 12,
+    "DM_SINGLE_DEG": 16,
+    "DM_TOTAL_DEG": 20,
+    "DM_VEL": 4,
+    "DM_T_MOS": 28,
+    "DM_T_ROTOR": 32,
+    "DM_STATE": 1,
+    "DM_LAST_RX_MS": 40,
+    "DM_STOP_FLAG": 605,
+    "DM_MOTOR_TYPE": 604,
+    "DM_CAN_INS": 600,
+    "DM_COMM_DAEMON": 632,
+    "DM_ANG_KP": 464,
+    "DM_ANG_KI": 468,
+    "DM_ANG_KD": 472,
+    "DM_ANG_MAXOUT": 476,
+    "DM_ANG_DEAD": 480,
+    "DM_ANG_ILIM": 488,
+    "DM_ANG_COEFA": 492,
+    "DM_ANG_COEFB": 496,
+    "DM_ANG_LPF": 500,
+    "DM_SPD_KP": 336,
+    "DM_SPD_KI": 340,
+    "DM_SPD_MAXOUT": 348,
+    "DM_SPD_LPF": 372,
+    "DM_PID_REF": 592,
+    "DJI_ECD": 2,
+    "DJI_SINGLE_DEG": 4,
+    "DJI_SPEED": 8,
+    "DJI_CURRENT": 10,
+    "DJI_TEMP": 12,
+    "DJI_TOTAL_ANGLE": 16,
+    "DJI_CAN_INS": 576,
+    "DJI_SET": 582,
+    "DJI_MOTOR_TYPE": 584,
+    "DJI_STOP_FLAG": 585,
+    "DJI_DAEMON": 588,
+    "DJI_PID_REF": 568,
+    "DAEMON_RELOAD": 0,
+    "DAEMON_TEMP": 8,
+    "CAN_HANDLE": 0,
+    "CAN_TX_ID": 28,
+    "CAN_RX_ID": 52,
+    "INS_ROLL": 120,
+    "INS_PITCH": 124,
+    "INS_YAW": 128
+  },
+  "nmCount": 1208
+}
