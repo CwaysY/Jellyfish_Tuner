@@ -638,8 +638,8 @@ async function main() {
     const board = curElf.fwIdentity.boardName;
     assert.strictEqual(board.toUpperCase(), boardKey.toUpperCase(), `Bundled ELF identity mismatch for ${boardKey}: ${board}`);
     if (board === "GIMBAL") {
-      const missingGm = ["yaw_motor", "pitch_motor", "friction_l", "friction_r", "loader", "hcan1", "hcan2"].filter((k) => !curElf.symbols[k]);
-      const missingOff = ["DM_T_MOS", "DM_STOP_FLAG", "DM_COMM_DAEMON", "DJI_ECD", "DJI_SPEED", "DJI_CURRENT", "DJI_DAEMON", "DAEMON_TEMP", "CAN_HANDLE", "CAN_TX_ID", "CAN_RX_ID"].filter((k) => curElf.offsets[k] === undefined);
+      const missingGm = ["yaw_motor", "pitch_motor", "dm_imu_data", "g_dm_imu_active_mode", "s_euler_seq", "s_gyro_seq", "friction_l", "friction_r", "loader", "hcan1", "hcan2"].filter((k) => !curElf.symbols[k]);
+      const missingOff = ["DM_T_MOS", "DM_STOP_FLAG", "DM_COMM_DAEMON", "DM_IMU_CAN_ID", "DM_IMU_MST_ID", "DM_IMU_CAN_INS", "DM_IMU_GYRO_Y", "DM_IMU_GYRO_Z", "DM_IMU_LAST_RX_MS", "DJI_ECD", "DJI_SPEED", "DJI_CURRENT", "DJI_DAEMON", "DAEMON_TEMP", "CAN_HANDLE", "CAN_TX_ID", "CAN_RX_ID"].filter((k) => curElf.offsets[k] === undefined);
       assert.strictEqual(missingGm.length, 0, `Missing Gimbal DWARF symbols: ${missingGm}`);
       assert.strictEqual(missingOff.length, 0, `Missing struct offsets: ${missingOff}`);
       console.log(`  GIMBAL bundled ELF+cache (no arm tools needed): syms=${Object.keys(curElf.symbols).length}, offsets=${Object.keys(curElf.offsets).length}`);
@@ -1317,6 +1317,57 @@ async function main() {
   } finally {
     fs.rmSync(elfTmp, { recursive: true, force: true });
   }
+
+  console.log("=== 10. Gimbal External DM-IMU-L1 Live Status & UI Integration ===");
+  assert.strictEqual(cal.buildDmImuSnapshot({}, {}, 0x20008600, "CHASSIS"), null, "CHASSIS must return null dmImu");
+  const imuUninit = cal.buildDmImuSnapshot({}, {}, 0, "GIMBAL");
+  assert.strictEqual(imuUninit.ready, false);
+  assert.strictEqual(imuUninit.online, false);
+  assert.strictEqual(imuUninit.healthState, "uninit");
+
+  const imuNoData = cal.buildDmImuSnapshot({ s_euler_seq: 0, s_gyro_seq: 0, "dmImu.last_rx_ms": 0 }, { bus: "CAN2", txId: 4, rxId: 0x14 }, 0x20008600, "GIMBAL", {}, 1000);
+  assert.strictEqual(imuNoData.online, false);
+  assert.strictEqual(imuNoData.healthState, "no_data");
+
+  const imuTracker = {};
+  const metaImu = { bus: "CAN2", txId: 0x04, rxId: 0x14, canId: 4, mstId: 0x14 };
+  const s0 = cal.buildDmImuSnapshot(
+    { s_euler_seq: 100, s_gyro_seq: 100, g_dm_imu_active_mode: 1, s_euler_rx_ms: 5000, s_gyro_rx_ms: 5001, "dmImu.last_rx_ms": 5001, "dmImu.pitch": -5.2, "dmImu.roll": 0.8, "dmImu.yaw": 30.1, "dmImu.yaw_total": 390.1, "dmImu.gyro_y": 0.12, "dmImu.gyro_z": -0.34 },
+    metaImu, 0x20008600, "GIMBAL", imuTracker, 1000
+  );
+  assert.strictEqual(s0.healthState, "detecting");
+  const s1 = cal.buildDmImuSnapshot(
+    { s_euler_seq: 225, s_gyro_seq: 225, g_dm_imu_active_mode: 1, s_euler_rx_ms: 5260, s_gyro_rx_ms: 5261, "dmImu.last_rx_ms": 5261, "dmImu.pitch": -5.0 },
+    metaImu, 0x20008600, "ONE", imuTracker, 1260
+  );
+  assert.strictEqual(s1.online, true);
+  assert.strictEqual(s1.healthState, "active");
+  assert.strictEqual(s1.activeMode, "active");
+  assert(Math.abs(s1.eulerHz - 480.8) < 1.0, `Expected ~480.8Hz, got ${s1.eulerHz}`);
+  assert(Math.abs(s1.gyroHz - 480.8) < 1.0, `Expected ~480.8Hz, got ${s1.gyroHz}`);
+
+  // Polling mode
+  const pollTrk = {};
+  cal.buildDmImuSnapshot({ s_euler_seq: 10, s_gyro_seq: 10, g_dm_imu_active_mode: 0, s_euler_rx_ms: 100, s_gyro_rx_ms: 101 }, metaImu, 0x20008600, "GIMBAL", pollTrk, 100);
+  const pollOk = cal.buildDmImuSnapshot({ s_euler_seq: 30, s_gyro_seq: 30, g_dm_imu_active_mode: 0, s_euler_rx_ms: 145, s_gyro_rx_ms: 146 }, metaImu, 0x20008600, "GIMBAL", pollTrk, 145);
+  assert.strictEqual(pollOk.online, true);
+  assert.strictEqual(pollOk.healthState, "polling");
+
+  // Only Euler stops while Gyro keeps advancing -> euler_lost
+  const halfLost = cal.buildDmImuSnapshot({ s_euler_seq: 225, s_gyro_seq: 380, g_dm_imu_active_mode: 1, s_euler_rx_ms: 5260, s_gyro_rx_ms: 5620 }, metaImu, 0x20008600, "GIMBAL", imuTracker, 1620);
+  assert.strictEqual(halfLost.online, false);
+  assert.strictEqual(halfLost.healthState, "euler_lost");
+
+  // Both freeze -> timeout
+  const bothLost = cal.buildDmImuSnapshot({ s_euler_seq: 225, s_gyro_seq: 380, g_dm_imu_active_mode: 0, s_euler_rx_ms: 5260, s_gyro_rx_ms: 5620 }, metaImu, 0x20008600, "GIMBAL", imuTracker, 2000);
+  assert.strictEqual(bothLost.online, false);
+  assert.strictEqual(bothLost.healthState, "timeout");
+
+  const idxImuHtml = fs.readFileSync(path.join(ROOT, "frontend/index.html"), "utf8");
+  const appImuJs = fs.readFileSync(path.join(ROOT, "frontend/app.js"), "utf8");
+  assert(idxImuHtml.includes('id="badgeImu"'), "index.html must include topbar badgeImu pill");
+  assert(appImuJs.includes("renderDmImuCard") && appImuJs.includes("dmImuBadge") && appImuJs.includes("updateImuTopBadge"), "app.js must implement external DM-IMU status rendering");
+  console.log("  OK buildDmImuSnapshot states (uninit/no_data/active/polling/Hz/euler_lost/timeout) & UI integration");
 
   console.log("\nALL OFFLINE VERIFICATION CHECKS PASSED!");
 }

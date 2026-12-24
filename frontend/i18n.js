@@ -20,6 +20,8 @@
       "top.swd_off": "SWD 未连",
       "top.elf_unverified": "ELF 未校验",
       "top.elf_title": "ELF 与板载固件签名核验",
+      "top.imu_off": "IMU: --",
+      "top.imu_title": "云台外置 DM-IMU-L1 状态",
       "top.settings_title": "设置：切换中英文 / 字体大小 / 系统字体",
 
       "nav.grp.device": "设备与固件",
@@ -259,6 +261,8 @@
       "top.swd_off": "SWD Offline",
       "top.elf_unverified": "ELF Unverified",
       "top.elf_title": "Verify ELF vs On-Chip Firmware Signature",
+      "top.imu_off": "IMU: --",
+      "top.imu_title": "Gimbal External DM-IMU-L1 Status",
       "top.settings_title": "Settings: Language / Font Size / System Font",
 
       "nav.grp.device": "DEVICE & FIRMWARE",

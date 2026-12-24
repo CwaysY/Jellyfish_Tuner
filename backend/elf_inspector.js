@@ -29,6 +29,12 @@ const GIMBAL_EXPRS = [
   "s_yaw_speed_fb",
   "s_pitch_angle_fb",
   "s_pitch_speed_fb",
+  "s_pitch_imu_speed_fb",
+  "g_dm_imu_active_mode",
+  "s_euler_seq",
+  "s_gyro_seq",
+  "s_euler_rx_ms",
+  "s_gyro_rx_ms",
   "gimbal_dbg_pitch_deg",
   "gimbal_dbg_pitch_err_deg",
   "gimbal_dbg_pitch_torque",
@@ -174,6 +180,12 @@ const STRUCT_OFFSETS = [
   { key: "DM_IMU_YAW_TOTAL", type: "imu_t", field: "yaw_total" },
   { key: "DM_IMU_PITCH", type: "imu_t", field: "pitch" },
   { key: "DM_IMU_ROLL", type: "imu_t", field: "roll" },
+  { key: "DM_IMU_CAN_ID", type: "imu_t", field: "can_id" },
+  { key: "DM_IMU_MST_ID", type: "imu_t", field: "mst_id" },
+  { key: "DM_IMU_CAN_INS", type: "imu_t", field: "can_instance" },
+  { key: "DM_IMU_GYRO_X", type: "imu_t", field: "gyro[0]" },
+  { key: "DM_IMU_GYRO_Y", type: "imu_t", field: "gyro[1]" },
+  { key: "DM_IMU_GYRO_Z", type: "imu_t", field: "gyro[2]" },
   { key: "DM_IMU_LAST_RX_MS", type: "imu_t", field: "last_rx_ms" },
   { key: "INS_ROLL", type: "INS_t", field: "Roll" },
   { key: "INS_PITCH", type: "INS_t", field: "Pitch" },
@@ -327,7 +339,7 @@ function inspectElf(elfPath, tools) {
   if (fs.existsSync(cacheFile)) {
     try {
       const cached = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
-      if (cached.sha256 === sha256 && cached.schema === 8) {
+      if (cached.sha256 === sha256 && cached.schema === 9) {
         return { ...cached, elfPath, mtimeMs: stat.mtimeMs };
       }
     } catch { /* rebuild cache */ }
@@ -403,7 +415,7 @@ function inspectElf(elfPath, tools) {
   }
 
   const result = {
-    schema: 8,
+    schema: 9,
     elfPath,
     size: stat.size,
     mtimeMs: stat.mtimeMs,

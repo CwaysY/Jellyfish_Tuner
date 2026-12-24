@@ -1031,10 +1031,11 @@ function renderStatus(st) {
   renderPitchLimitCompare();
   const activeBoard = (st.connected && st.mcuIdentity?.boardName) ? st.mcuIdentity.boardName : state.board;
   renderCalibBoardVisibility(activeBoard);
+  updateImuTopBadge(activeBoard, state.telem?.dmImu || null, Boolean(st.connected && state.telem));
   if (!state.telem) {
     renderStandbyGauges(activeBoard);
   }
-  renderMotorStatus(activeBoard, state.telem?.motors || null, state.telem?.canEsr || null);
+  renderMotorStatus(activeBoard, state.telem?.motors || null, state.telem?.canEsr || null, state.telem?.dmImu || null);
   syncGimbalMotorTypeChangeFeedback(st);
   const legN = st.workspaceConfig?.legTable?.length;
   if (legN) {
@@ -1479,6 +1480,33 @@ function renderStandbyGauges(board) {
     return { cls: "pill-ok", text: tl("使能 · 在线", "Enabled · Online"), cardCls: "" };
   }
 
+  function dmImuBadge(imu, connected) {
+    if (!connected) return { cls: "pill-dim", text: tl("待机", "Standby"), shortText: "--", cardCls: "" };
+    if (!imu || !imu.ready) return { cls: "pill-off", text: tl("未初始化", "Uninit"), shortText: tl("未初始化", "Uninit"), cardCls: "" };
+    const stMap = {
+      detecting: { cls: "pill-warn", text: tl("检测中...", "Checking..."), shortText: tl("检测中", "Checking"), cardCls: "is-warn" },
+      no_data: { cls: "pill-err", text: tl("无反馈 · 检查接线/1M", "No CAN Data"), shortText: tl("无反馈", "No Data"), cardCls: "is-fault" },
+      euler_lost: { cls: "pill-err", text: tl("欧拉角丢失 · 零力", "Euler Lost · ZeroForce"), shortText: tl("欧拉角丢失", "Euler Lost"), cardCls: "is-fault" },
+      gyro_lost: { cls: "pill-err", text: tl("角速度丢失 · 零力", "Gyro Lost · ZeroForce"), shortText: tl("角速度丢失", "Gyro Lost"), cardCls: "is-fault" },
+      timeout: { cls: "pill-err", text: tl("CAN 离线 / 超时", "CAN Offline / Timeout"), shortText: tl("离线/超时", "Timeout"), cardCls: "is-fault" },
+      active: { cls: "pill-ok", text: tl("在线 · 主动上报", "Online · Active"), shortText: tl("在线(主动)", "Active"), cardCls: "" },
+      polling: { cls: "pill-ok", text: tl("在线 · 问询模式", "Online · Polling"), shortText: tl("在线(问询)", "Polling"), cardCls: "" },
+      online: { cls: "pill-ok", text: tl("在线", "Online"), shortText: tl("在线", "Online"), cardCls: "" },
+    };
+    return stMap[imu.healthState] || { cls: "pill-dim", text: "--", shortText: "--", cardCls: "" };
+  }
+
+  function updateImuTopBadge(board, imu, connected) {
+    const el = $("badgeImu");
+    if (!el) return;
+    const isGimbal = board === "GIMBAL" || board === "ONE";
+    el.classList.toggle("hidden", !isGimbal);
+    if (!isGimbal) return;
+    const b = dmImuBadge(imu, connected);
+    el.className = `pill ${b.cls}`;
+    el.textContent = `IMU: ${b.shortText}`;
+  }
+
   function tempCls(t) {
     if (!Number.isFinite(t)) return "";
     if (t >= 80) return "text-red";
@@ -1673,7 +1701,49 @@ function renderStandbyGauges(board) {
     return out;
   }
 
-  function renderMotorStatus(board, motors, canEsr) {
+  function renderDmImuCard(imu, connected) {
+    const b = dmImuBadge(imu, connected);
+    const hasMeta = imu && ((imu.bus && imu.bus !== "--") || Number.isInteger(imu.txId) || Number.isInteger(imu.rxId));
+    const modeTag = imu?.activeMode
+      ? ` · ${imu.activeMode === "active" ? tl("主动上报", "Active") : tl("问询模式", "Polling")}`
+      : "";
+    const busLine = hasMeta
+      ? `${imu.bus && imu.bus !== "--" ? imu.bus : "CAN"} · tx=0x${Number(imu.txId ?? 0x04).toString(16)} rx=0x${Number(imu.rxId ?? 0x14).toString(16)}${modeTag}`
+      : tl("CAN -- (默认 CAN2 · tx=0x4 rx=0x14)", "CAN -- (Default CAN2 · tx=0x4 rx=0x14)");
+    const rateVal = (connected && imu?.ready)
+      ? `${Number.isFinite(imu.eulerHz) ? `${imu.eulerHz}Hz` : "--"} / ${Number.isFinite(imu.gyroHz) ? `${imu.gyroHz}Hz` : "--"}`
+      : "-- / --";
+    const seqVal = (connected && imu?.ready && Number.isInteger(imu.eulerSeq))
+      ? `${imu.eulerSeq} / ${imu.gyroSeq ?? "--"}`
+      : "-- / --";
+    const rxVal = (connected && imu?.ready && Number.isInteger(imu.lastRxMs))
+      ? `${imu.lastRxMs} ms${Number.isFinite(imu.ageMs) ? ` (${imu.ageMs}ms)` : ""}`
+      : "--";
+    const rows = [
+      [tl("欧拉角 Pitch / Roll", "Euler Pitch / Roll"), `${fmtVal(imu?.pitch, 2, "°")} / ${fmtVal(imu?.roll, 2, "°")}`],
+      [tl("航向 Yaw / 累计", "Yaw / Total"), `${fmtVal(imu?.yaw, 2, "°")} / ${fmtVal(imu?.yawTotal, 1, "°")}`],
+      [tl("角速度 Pitch(Y) / Yaw(Z)", "Gyro Y / Z"), `${fmtVal(imu?.gyro?.[1], 2)} / ${fmtVal(imu?.gyro?.[2], 2)} r/s`],
+      [tl("闭环反馈 Yaw / Pitch", "Ctrl Fb Yaw / Pitch"), `${fmtVal(imu?.fbYawDeg, 1, "°")} / ${fmtVal(imu?.fbPitchDeg, 2, "°")}`],
+      [tl("帧率 欧拉 / 角速度", "Rate Euler / Gyro"), rateVal],
+      [tl("帧计数 / 最近接收", "Seq / Last Rx"), `${seqVal} · ${rxVal}`],
+    ];
+    return `
+      <div class="motor-card ${b.cardCls}">
+        <div class="motor-card-top">
+          <div>
+            <div class="motor-name">${tl("外置陀螺仪 (DM-IMU-L1)", "External IMU (DM-IMU-L1)")}</div>
+            <div class="motor-meta-line">${escHtml(busLine)}</div>
+          </div>
+          <span class="pill ${b.cls}">${b.text}</span>
+        </div>
+        <div class="motor-kv">
+          ${rows.map(([k, v]) => `<div class="motor-kv-item"><span>${k}</span><strong>${v}</strong></div>`).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderMotorStatus(board, motors, canEsr, dmImu = state.telem?.dmImu) {
     const body = $("motorStatusBody");
     const strip = $("tunerMotorStrip");
     if (!body) return;
@@ -1684,7 +1754,7 @@ function renderStandbyGauges(board) {
       ? tl("底盘板电机与关节实时状态 (4 髋关节 + 4 行走轮)", "Chassis Motors & Joints (4 Hips + 4 Wheels)")
       : board === "ONE"
       ? tl("单板全车电机与关节实时状态", "Single-Board All Motors & Joints")
-      : tl("云台板电机与关节实时状态 (Yaw / Pitch + 发射机构)", "Gimbal Motors & Joints (Yaw/Pitch + Shooter)");
+      : tl("云台板电机与外置 IMU 实时状态 (Yaw / Pitch · DM-IMU-L1 · 发射机构)", "Gimbal Motors & External IMU (Yaw/Pitch · DM-IMU-L1 · Shooter)");
     $("motorCardSub").textContent = connected ? `${tl("实时遥测", "Live")} · ${board}` : `${tl("未连接", "Offline")} (${board})`;
 
     if ($("canBusHealthStrip")) {
@@ -1704,6 +1774,14 @@ function renderStandbyGauges(board) {
         <div>
           <div class="motor-subhead"><span>${tl(`云台关节电机 (${gimbalTypeTag})`, `Gimbal Joint Motors (${gimbalTypeTag})`)}</span><span>${tl("实时位置 · 速度 · 力矩 · 温度 · 故障状态字", "Pos · Vel · Torque · Temp · Fault")}</span></div>
           <div class="motor-grid two-wide">${data.gimbal.map((m) => renderDmMotorCard(m, connected)).join("")}</div>
+        </div>
+      `);
+    }
+    if (board === "GIMBAL" || board === "ONE") {
+      parts.push(`
+        <div>
+          <div class="motor-subhead"><span>${tl("云台外置姿态传感器 (DM-IMU-L1)", "Gimbal External IMU (DM-IMU-L1)")}</span><span>${tl("CAN 在线状态 · 上报模式 · 欧拉角 · 角速度 · 帧率", "CAN Online · Mode · Euler · Gyro · Hz")}</span></div>
+          <div class="motor-grid">${renderDmImuCard(dmImu, connected)}</div>
         </div>
       `);
     }
@@ -1750,6 +1828,13 @@ function renderStandbyGauges(board) {
         const info = connected && m.ready ? (m.stalled ? "堵转!" : `${fmtVal(m.speedRpm, 0, "rpm")} ${fmtVal(m.tempC, 0, "°C")}`) : b.text;
         chips.push(`<span class="pill ${b.cls}">${m.label.replace(/\s*\([^)]+\)/, "")}: ${info}</span>`);
       }
+      if (board === "GIMBAL" || board === "ONE") {
+        const ib = dmImuBadge(dmImu, connected);
+        const imuInfo = connected && dmImu?.ready && dmImu.online && Number.isFinite(dmImu.eulerHz)
+          ? `${ib.shortText} ${dmImu.eulerHz}Hz`
+          : ib.shortText;
+        chips.push(`<span class="pill ${ib.cls}">DM-IMU: ${imuInfo}</span>`);
+      }
       strip.innerHTML = chips.join("");
     }
   }
@@ -1760,7 +1845,8 @@ function renderStandbyGauges(board) {
   const board = snap.board || state.board;
   const mText = board === "CHASSIS" ? snap.chassisModeName : snap.modeName;
   $("badgeMode").textContent = `MODE: ${mText || "--"}`;
-  renderMotorStatus(board, snap.motors, snap.canEsr);
+  updateImuTopBadge(board, snap.dmImu, Boolean(state.status?.connected));
+  renderMotorStatus(board, snap.motors, snap.canEsr, snap.dmImu);
 
   updateOrRenderDashboardGauges(board, r);
   renderDualCommStatus(state.status, snap);

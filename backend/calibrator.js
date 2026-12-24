@@ -129,6 +129,130 @@ function decodeMotorTypeEnum(val, enumByValue = null) {
   return tbl[val] || `#${val}`;
 }
 
+function buildDmImuSnapshot(raw, imuMeta = {}, dmImuPtr = 0, board = "GIMBAL", tracker = null, nowMs = Date.now()) {
+  if (board !== "GIMBAL" && board !== "ONE") return null;
+  const ready = isSramAddr(dmImuPtr);
+  const meta = imuMeta || {};
+  const eulerSeq = Number.isInteger(raw["s_euler_seq"]) ? raw["s_euler_seq"] : null;
+  const gyroSeq = Number.isInteger(raw["s_gyro_seq"]) ? raw["s_gyro_seq"] : null;
+  const lastRxMs = Number.isInteger(raw["dmImu.last_rx_ms"]) ? raw["dmImu.last_rx_ms"] : null;
+  const eulerRxMs = Number.isInteger(raw["s_euler_rx_ms"]) ? raw["s_euler_rx_ms"] : null;
+  const gyroRxMs = Number.isInteger(raw["s_gyro_rx_ms"]) ? raw["s_gyro_rx_ms"] : null;
+  const activeModeRaw = Number.isInteger(raw["g_dm_imu_active_mode"]) ? raw["g_dm_imu_active_mode"] : null;
+  const activeMode = activeModeRaw === 1 ? "active" : activeModeRaw === 0 ? "polling" : null;
+  const timeoutMs = 300;
+
+  const trackSeq = (key, seqVal) => {
+    if (!Number.isInteger(seqVal)) return { known: false, initializing: false, fresh: false, ageMs: null, hz: null };
+    if (!tracker) {
+      return { known: true, initializing: false, fresh: seqVal > 0, ageMs: 0, hz: null };
+    }
+    const prev = tracker[key];
+    if (!prev) {
+      tracker[key] = { prevSeq: seqVal, lastAdvanceAt: nowMs, winStartAt: nowMs, winStartSeq: seqVal, hz: null, sawAdvance: false };
+      return { known: true, initializing: seqVal > 0, fresh: seqVal > 0, ageMs: 0, hz: null };
+    }
+    if (seqVal !== prev.prevSeq) {
+      if (seqVal > prev.prevSeq) {
+        prev.lastAdvanceAt = nowMs;
+        prev.sawAdvance = true;
+        const dtMs = nowMs - prev.winStartAt;
+        if (dtMs >= 250) {
+          prev.hz = Number((((seqVal - prev.winStartSeq) * 1000) / dtMs).toFixed(1));
+          prev.winStartAt = nowMs;
+          prev.winStartSeq = seqVal;
+        }
+      } else {
+        // MCU reset wrapped counter backwards
+        prev.lastAdvanceAt = nowMs;
+        prev.winStartAt = nowMs;
+        prev.winStartSeq = seqVal;
+        prev.hz = null;
+        prev.sawAdvance = seqVal > 0;
+      }
+      prev.prevSeq = seqVal;
+    }
+    const ageMs = Math.max(0, nowMs - prev.lastAdvanceAt);
+    return {
+      known: true,
+      initializing: !prev.sawAdvance && seqVal > 0 && ageMs <= timeoutMs,
+      fresh: seqVal > 0 && ageMs <= timeoutMs,
+      ageMs,
+      hz: prev.hz,
+    };
+  };
+
+  let online = false;
+  let healthState = "uninit";
+  let eulerInfo = { known: false, ageMs: null, hz: null };
+  let gyroInfo = { known: false, ageMs: null, hz: null };
+  let rxInfo = { known: false, ageMs: null, hz: null };
+
+  if (ready) {
+    eulerInfo = trackSeq("euler", eulerSeq);
+    gyroInfo = trackSeq("gyro", gyroSeq);
+    rxInfo = trackSeq("rxMs", lastRxMs);
+
+    if ((eulerSeq === 0 && gyroSeq === 0) || (eulerSeq === null && lastRxMs === 0)) {
+      healthState = "no_data";
+    } else if (eulerInfo.known && gyroInfo.known) {
+      if (eulerSeq === 0) healthState = "euler_lost";
+      else if (gyroSeq === 0) healthState = "gyro_lost";
+      else if (eulerInfo.initializing || gyroInfo.initializing) healthState = "detecting";
+      else if (!eulerInfo.fresh && !gyroInfo.fresh) healthState = "timeout";
+      else if (!eulerInfo.fresh) healthState = "euler_lost";
+      else if (!gyroInfo.fresh) healthState = "gyro_lost";
+      else if (eulerRxMs !== null && gyroRxMs !== null && Math.abs(eulerRxMs - gyroRxMs) > 150) {
+        healthState = eulerRxMs < gyroRxMs ? "euler_lost" : "gyro_lost";
+      } else {
+        online = true;
+        healthState = activeMode || "online";
+      }
+    } else if (rxInfo.known) {
+      if (lastRxMs === 0) healthState = "no_data";
+      else if (rxInfo.initializing) healthState = "detecting";
+      else if (rxInfo.fresh) {
+        online = true;
+        healthState = activeMode || "online";
+      } else {
+        healthState = "timeout";
+      }
+    }
+  }
+
+  const ages = [eulerInfo.ageMs, gyroInfo.ageMs, rxInfo.ageMs].filter((a) => Number.isFinite(a));
+  return {
+    ready,
+    online,
+    healthState,
+    bus: meta.bus || "--",
+    txId: meta.txId ?? meta.canId ?? null,
+    rxId: meta.rxId ?? meta.mstId ?? null,
+    canId: meta.canId ?? null,
+    mstId: meta.mstId ?? null,
+    activeMode,
+    pitch: raw["dmImu.pitch"],
+    roll: raw["dmImu.roll"],
+    yaw: raw["dmImu.yaw"],
+    yawTotal: raw["dmImu.yaw_total"],
+    gyro: [
+      raw["dmImu.gyro_x"] ?? null,
+      raw["dmImu.gyro_y"] ?? raw["s_pitch_imu_speed_fb"] ?? null,
+      raw["dmImu.gyro_z"] ?? raw["s_yaw_speed_fb"] ?? null,
+    ],
+    fbYawDeg: raw["s_yaw_angle_fb"],
+    fbPitchDeg: raw["s_pitch_angle_fb"],
+    eulerSeq,
+    gyroSeq,
+    eulerHz: eulerInfo.hz,
+    gyroHz: gyroInfo.hz,
+    lastRxMs,
+    eulerRxMs,
+    gyroRxMs,
+    ageMs: ages.length ? Math.min(...ages) : null,
+  };
+}
+
 function buildMotorsSnapshot(raw, motorMeta = {}, ptrs = {}, board = "GIMBAL", gimbalMotors = null) {
   const enumByValue = gimbalMotors?.motorEnumByValue || DEFAULT_MOTOR_TYPE_NAMES;
   const mkDm = (key, label, ptr, extra = {}) => {
@@ -1544,6 +1668,7 @@ class TunerEngine extends EventEmitter {
       driven: [0, 0, 0, 0],
     };
     this.motorMeta = {};
+    this._dmImuTracker = {};
     this._resolvingMeta = new Set();
     this.mcuIdentity = null;
     this.identityMatch = null;
@@ -1909,12 +2034,25 @@ class TunerEngine extends EventEmitter {
       this.refreshHardwareInventory();
       const useProbe = probe || (this.cachedProbes.length === 1 ? this.cachedProbes[0] : null);
       const flashPath = (this.elfInfo && this.elfInfo.elfPath) || this._resolveElfPath().path;
-      const res = await this.session.flashElf(flashPath, {
-        probe: useProbe,
-        speedKhz,
-        transport,
-        onProgress,
-      });
+      let res;
+      try {
+        res = await this.session.flashElf(flashPath, {
+          probe: useProbe,
+          speedKhz,
+          transport,
+          onProgress,
+        });
+      } catch (firstFlashErr) {
+        this._log(`首次烧录未成功 (${firstFlashErr.message.split("\n")[0]})，去序列号并降速 1000 kHz 重试...`, "warn");
+        await sleep(450);
+        const fallbackProbe = (useProbe && this.cachedProbes.length <= 1) ? { ...useProbe, serialHint: "", vid: "", pid: "" } : (useProbe ? { ...useProbe, serialHint: "" } : null);
+        res = await this.session.flashElf(flashPath, {
+          probe: fallbackProbe,
+          speedKhz: Math.min(speedKhz || 1000, 1000),
+          transport,
+          onProgress,
+        });
+      }
       let savedElf = null;
       try {
         savedElf = saveLastFlashedElf(flashPath, this.elfInfo, this.config.firmwareCacheDir || HOST_FIRMWARE_DIR);
@@ -1986,12 +2124,57 @@ class TunerEngine extends EventEmitter {
     await this._resolveAllMotorMeta();
   }
 
+  async _readCanInstanceMeta(canPtr, extraReqs = []) {
+    const off = this.elfInfo.offsets;
+    const syms = this.elfInfo.symbols;
+    const subReqs = [...extraReqs];
+    if (isSramAddr(canPtr)) {
+      if (off.CAN_HANDLE !== undefined) subReqs.push({ key: "canHandle", addr: canPtr + off.CAN_HANDLE, type: "u32" });
+      if (off.CAN_TX_ID !== undefined) subReqs.push({ key: "txId", addr: canPtr + off.CAN_TX_ID, type: "u32" });
+      if (off.CAN_RX_ID !== undefined) subReqs.push({ key: "rxId", addr: canPtr + off.CAN_RX_ID, type: "u32" });
+    }
+    const sub = subReqs.length ? await this.session.readMany(subReqs) : {};
+    const h1 = syms.hcan1?.addr;
+    const h2 = syms.hcan2?.addr;
+    const bus = sub.canHandle && sub.canHandle === h1 ? "CAN1" : sub.canHandle && sub.canHandle === h2 ? "CAN2" : "--";
+    return { bus, sub };
+  }
+
+  async _resolveDmImuMeta() {
+    const basePtr = this.ptrs.dmImu;
+    if (!this.connected || !this.elfInfo || !isSramAddr(basePtr) || this.motorMeta.dmImu || this._resolvingMeta.has("dmImu")) return;
+    this._resolvingMeta.add("dmImu");
+    try {
+      const off = this.elfInfo.offsets;
+      const ptrReqs = [];
+      if (off.DM_IMU_CAN_ID !== undefined) ptrReqs.push({ key: "canId", addr: basePtr + off.DM_IMU_CAN_ID, type: "u8" });
+      if (off.DM_IMU_MST_ID !== undefined) ptrReqs.push({ key: "mstId", addr: basePtr + off.DM_IMU_MST_ID, type: "u8" });
+      if (off.DM_IMU_CAN_INS !== undefined) ptrReqs.push({ key: "canPtr", addr: basePtr + off.DM_IMU_CAN_INS, type: "u32" });
+      const first = ptrReqs.length ? await this.session.readMany(ptrReqs) : {};
+      const canPtr = isSramAddr(first.canPtr) ? first.canPtr : 0;
+      const { bus, sub } = await this._readCanInstanceMeta(canPtr);
+      this.motorMeta.dmImu = {
+        kind: "dmImu",
+        ptr: basePtr,
+        canPtr,
+        bus,
+        canId: first.canId ?? null,
+        mstId: first.mstId ?? null,
+        txId: sub.txId ?? first.canId ?? null,
+        rxId: sub.rxId ?? first.mstId ?? null,
+      };
+    } catch {
+      // ignore transient resolution errors; will retry when pointers heal
+    } finally {
+      this._resolvingMeta.delete("dmImu");
+    }
+  }
+
   async _resolveMotorMeta(key, basePtr, kind) {
     if (!this.connected || !this.elfInfo || !isSramAddr(basePtr) || this.motorMeta[key] || this._resolvingMeta.has(key)) return;
     this._resolvingMeta.add(key);
     try {
       const off = this.elfInfo.offsets;
-      const syms = this.elfInfo.symbols;
       const canPtrOff = kind === "dm" ? off.DM_CAN_INS : off.DJI_CAN_INS;
       const daemonPtrOff = kind === "dm" ? off.DM_COMM_DAEMON : off.DJI_DAEMON;
       const ptrReqs = [];
@@ -2003,19 +2186,11 @@ class TunerEngine extends EventEmitter {
       const canPtr = isSramAddr(first.canPtr) ? first.canPtr : 0;
       const daemonPtr = isSramAddr(first.daemonPtr) ? first.daemonPtr : 0;
 
-      const subReqs = [];
-      if (canPtr) {
-        if (off.CAN_HANDLE !== undefined) subReqs.push({ key: "canHandle", addr: canPtr + off.CAN_HANDLE, type: "u32" });
-        if (off.CAN_TX_ID !== undefined) subReqs.push({ key: "txId", addr: canPtr + off.CAN_TX_ID, type: "u32" });
-        if (off.CAN_RX_ID !== undefined) subReqs.push({ key: "rxId", addr: canPtr + off.CAN_RX_ID, type: "u32" });
-      }
+      const extraReqs = [];
       if (daemonPtr && off.DAEMON_RELOAD !== undefined) {
-        subReqs.push({ key: "reloadCount", addr: daemonPtr + off.DAEMON_RELOAD, type: "u16" });
+        extraReqs.push({ key: "reloadCount", addr: daemonPtr + off.DAEMON_RELOAD, type: "u16" });
       }
-      const sub = subReqs.length ? await this.session.readMany(subReqs) : {};
-      const h1 = syms.hcan1?.addr;
-      const h2 = syms.hcan2?.addr;
-      const bus = sub.canHandle && sub.canHandle === h1 ? "CAN1" : sub.canHandle && sub.canHandle === h2 ? "CAN2" : "--";
+      const { bus, sub } = await this._readCanInstanceMeta(canPtr, extraReqs);
       this.motorMeta[key] = {
         kind,
         ptr: basePtr,
@@ -2048,6 +2223,9 @@ class TunerEngine extends EventEmitter {
     }
     for (const [key, ptr, kind] of jobs) {
       if (isSramAddr(ptr)) await this._resolveMotorMeta(key, ptr, kind);
+    }
+    if (isSramAddr(this.ptrs.dmImu)) {
+      await this._resolveDmImuMeta();
     }
   }
 
@@ -2248,6 +2426,9 @@ class TunerEngine extends EventEmitter {
         if (off.DM_IMU_YAW_TOTAL !== undefined) reqs.push({ key: "dmImu.yaw_total", addr: this.ptrs.dmImu + off.DM_IMU_YAW_TOTAL, type: "f32" });
         if (off.DM_IMU_PITCH !== undefined) reqs.push({ key: "dmImu.pitch", addr: this.ptrs.dmImu + off.DM_IMU_PITCH, type: "f32" });
         if (off.DM_IMU_ROLL !== undefined) reqs.push({ key: "dmImu.roll", addr: this.ptrs.dmImu + off.DM_IMU_ROLL, type: "f32" });
+        if (off.DM_IMU_GYRO_X !== undefined) reqs.push({ key: "dmImu.gyro_x", addr: this.ptrs.dmImu + off.DM_IMU_GYRO_X, type: "f32" });
+        if (off.DM_IMU_GYRO_Y !== undefined) reqs.push({ key: "dmImu.gyro_y", addr: this.ptrs.dmImu + off.DM_IMU_GYRO_Y, type: "f32" });
+        if (off.DM_IMU_GYRO_Z !== undefined) reqs.push({ key: "dmImu.gyro_z", addr: this.ptrs.dmImu + off.DM_IMU_GYRO_Z, type: "f32" });
         if (off.DM_IMU_LAST_RX_MS !== undefined) reqs.push({ key: "dmImu.last_rx_ms", addr: this.ptrs.dmImu + off.DM_IMU_LAST_RX_MS, type: "u32" });
       }
       if (isSramAddr(this.ptrs.chassisImu)) {
@@ -2293,6 +2474,9 @@ class TunerEngine extends EventEmitter {
       for (const [mKey, mPtr, mKind] of newMetaJobs) {
         this._resolveMotorMeta(mKey, mPtr, mKind).catch(() => {});
       }
+      if (isSramAddr(this.ptrs.dmImu) && !this.motorMeta.dmImu) {
+        this._resolveDmImuMeta().catch(() => {});
+      }
       if (ptrUpdated) this.emit("status", this.getStatus());
 
       const board = this.mcuIdentity ? this.mcuIdentity.boardName : this.config.activeBoard;
@@ -2301,6 +2485,7 @@ class TunerEngine extends EventEmitter {
         board,
         raw,
         motors: buildMotorsSnapshot(raw, this.motorMeta, this.ptrs, board, this._getGimbalMotorConfig()),
+        dmImu: buildDmImuSnapshot(raw, this.motorMeta.dmImu, this.ptrs.dmImu, board, this._dmImuTracker),
         canEsr: {
           can1: decodeCanEsrWord(raw.canEsr1),
           can2: decodeCanEsrWord(raw.canEsr2),
@@ -3247,6 +3432,7 @@ module.exports = {
   buildTauArmSweepHeights,
   buildTauArmTables,
   computeLegCalibFromAngles,
+  buildDmImuSnapshot,
   buildMotorsSnapshot,
   decodeCanEsrWord,
   DM_STATE_TEXT,

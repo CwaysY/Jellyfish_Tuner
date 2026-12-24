@@ -1,0 +1,487 @@
+{
+  "schema": 9,
+  "elfPath": "D:\\Jellyfish_Tuner\\data\\firmware\\gimbal\\basic_framework.elf",
+  "size": 2571776,
+  "mtimeMs": 1797868736741.2312,
+  "sha256": "6e59eb3836e6583942099b753f4107a3b682ebafa04118e8b213bff0beec5b67",
+  "fwIdentity": {
+    "magic": "0x4A465431",
+    "boardType": 2,
+    "boardName": "GIMBAL",
+    "carType": 1,
+    "carName": "SENTRY",
+    "tag": "sentry",
+    "date": "Dec 21 2026",
+    "time": "23:58:55",
+    "rawHex": "3154464a0201000073656e747279000000000000000000004465632032312032303236000000000032333a35383a35350000000000000000"
+  },
+  "symbols": {
+    "g_fw_identity": {
+      "addr": 536871308,
+      "size": 56,
+      "hex": "0x2000018c",
+      "type": "blob",
+      "cType": "volatile FwIdentity_s *",
+      "writable": true
+    },
+    "g_fw_id_check": {
+      "addr": 536904556,
+      "size": 4,
+      "hex": "0x2000836c",
+      "type": "u32",
+      "cType": "volatile uint32_t *",
+      "writable": true
+    },
+    "hcan1": {
+      "addr": 536894240,
+      "size": 40,
+      "hex": "0x20005b20",
+      "type": "blob",
+      "cType": "CAN_HandleTypeDef *",
+      "writable": true
+    },
+    "hcan2": {
+      "addr": 536894200,
+      "size": 40,
+      "hex": "0x20005af8",
+      "type": "blob",
+      "cType": "CAN_HandleTypeDef *",
+      "writable": true
+    },
+    "g_gimbal_calib_cmd": {
+      "addr": 536904336,
+      "size": 1,
+      "hex": "0x20008290",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "gimbal_cmd_send.yaw": {
+      "addr": 536904080,
+      "size": 4,
+      "hex": "0x20008190",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "gimbal_cmd_send.pitch": {
+      "addr": 536904084,
+      "size": 4,
+      "hex": "0x20008194",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "gimbal_cmd_send.gimbal_mode": {
+      "addr": 536904105,
+      "size": 1,
+      "hex": "0x200081a9",
+      "type": "u8",
+      "cType": "gimbal_mode_e *",
+      "writable": true
+    },
+    "gimbal_cmd_recv.gimbal_mode": {
+      "addr": 536904377,
+      "size": 1,
+      "hex": "0x200082b9",
+      "type": "u8",
+      "cType": "gimbal_mode_e *",
+      "writable": true
+    },
+    "gimbal_cmd_recv.yaw": {
+      "addr": 536904352,
+      "size": 4,
+      "hex": "0x200082a0",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "gimbal_cmd_recv.pitch": {
+      "addr": 536904356,
+      "size": 4,
+      "hex": "0x200082a4",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_yaw_angle_fb": {
+      "addr": 536904452,
+      "size": 4,
+      "hex": "0x20008304",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_yaw_speed_fb": {
+      "addr": 536904448,
+      "size": 4,
+      "hex": "0x20008300",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_pitch_angle_fb": {
+      "addr": 536904444,
+      "size": 4,
+      "hex": "0x200082fc",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_pitch_speed_fb": {
+      "addr": 536904440,
+      "size": 4,
+      "hex": "0x200082f8",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "s_pitch_imu_speed_fb": {
+      "addr": 536904436,
+      "size": 4,
+      "hex": "0x200082f4",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "g_dm_imu_active_mode": {
+      "addr": 536905164,
+      "size": 1,
+      "hex": "0x200085cc",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "s_euler_seq": {
+      "addr": 536905192,
+      "size": 4,
+      "hex": "0x200085e8",
+      "type": "u32",
+      "cType": "volatile uint32_t *",
+      "writable": true
+    },
+    "s_gyro_seq": {
+      "addr": 536905176,
+      "size": 4,
+      "hex": "0x200085d8",
+      "type": "u32",
+      "cType": "volatile uint32_t *",
+      "writable": true
+    },
+    "s_euler_rx_ms": {
+      "addr": 536905172,
+      "size": 4,
+      "hex": "0x200085d4",
+      "type": "u32",
+      "cType": "volatile uint32_t *",
+      "writable": true
+    },
+    "s_gyro_rx_ms": {
+      "addr": 536905168,
+      "size": 4,
+      "hex": "0x200085d0",
+      "type": "u32",
+      "cType": "volatile uint32_t *",
+      "writable": true
+    },
+    "gimbal_dbg_pitch_deg": {
+      "addr": 536904328,
+      "size": 4,
+      "hex": "0x20008288",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "gimbal_dbg_pitch_err_deg": {
+      "addr": 536904324,
+      "size": 4,
+      "hex": "0x20008284",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "gimbal_dbg_pitch_torque": {
+      "addr": 536904320,
+      "size": 4,
+      "hex": "0x20008280",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "gimbal_dbg_imu_pitch_deg": {
+      "addr": 536904316,
+      "size": 4,
+      "hex": "0x2000827c",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "gimbal_pitch_gravity_ff": {
+      "addr": 536904348,
+      "size": 4,
+      "hex": "0x2000829c",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "gimbal_pitch_gravity_test_tau": {
+      "addr": 536904332,
+      "size": 4,
+      "hex": "0x2000828c",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_pitch_g_kg": {
+      "addr": 536871300,
+      "size": 4,
+      "hex": "0x20000184",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_pitch_g_cg_deg": {
+      "addr": 536871296,
+      "size": 4,
+      "hex": "0x20000180",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_pitch_g_offset": {
+      "addr": 536904340,
+      "size": 4,
+      "hex": "0x20008294",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "s_pitch_g_sign": {
+      "addr": 536871292,
+      "size": 4,
+      "hex": "0x2000017c",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "gimbal_yaw_fric_scale": {
+      "addr": 536871288,
+      "size": 4,
+      "hex": "0x20000178",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "gimbal_yaw_fric_w_thresh": {
+      "addr": 536871284,
+      "size": 4,
+      "hex": "0x20000174",
+      "type": "f32",
+      "cType": "volatile float *",
+      "writable": true
+    },
+    "gimbal_yaw_fric_ff": {
+      "addr": 536904292,
+      "size": 4,
+      "hex": "0x20008264",
+      "type": "f32",
+      "cType": "float *",
+      "writable": true
+    },
+    "yaw_motor": {
+      "addr": 536904468,
+      "size": 4,
+      "hex": "0x20008314",
+      "type": "u32",
+      "cType": "DMMotorInstance **",
+      "writable": true
+    },
+    "pitch_motor": {
+      "addr": 536904464,
+      "size": 4,
+      "hex": "0x20008310",
+      "type": "u32",
+      "cType": "DMMotorInstance **",
+      "writable": true
+    },
+    "dm_imu_data": {
+      "addr": 536904472,
+      "size": 4,
+      "hex": "0x20008318",
+      "type": "u32",
+      "cType": "imu_t **",
+      "writable": true
+    },
+    "friction_l": {
+      "addr": 536904644,
+      "size": 4,
+      "hex": "0x200083c4",
+      "type": "u32",
+      "cType": "DJIMotorInstance **",
+      "writable": true
+    },
+    "friction_r": {
+      "addr": 536904640,
+      "size": 4,
+      "hex": "0x200083c0",
+      "type": "u32",
+      "cType": "DJIMotorInstance **",
+      "writable": true
+    },
+    "loader": {
+      "addr": 536904636,
+      "size": 4,
+      "hex": "0x200083bc",
+      "type": "u32",
+      "cType": "DJIMotorInstance **",
+      "writable": true
+    },
+    "g_gimbal_comm_test_req": {
+      "addr": 536903991,
+      "size": 1,
+      "hex": "0x20008137",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_gimbal_comm_test_ack": {
+      "addr": 536903990,
+      "size": 1,
+      "hex": "0x20008136",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_gimbal_comm_test_ok": {
+      "addr": 536903989,
+      "size": 1,
+      "hex": "0x20008135",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_gimbal_dual_online": {
+      "addr": 536903988,
+      "size": 1,
+      "hex": "0x20008134",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_gimbal_comm_rx_cnt": {
+      "addr": 536903984,
+      "size": 4,
+      "hex": "0x20008130",
+      "type": "u32",
+      "cType": "volatile uint32_t *",
+      "writable": true
+    },
+    "g_pc_comm_test_req": {
+      "addr": 536906360,
+      "size": 1,
+      "hex": "0x20008a78",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_pc_comm_test_ack": {
+      "addr": 536906361,
+      "size": 1,
+      "hex": "0x20008a79",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_pc_comm_test_ok": {
+      "addr": 536906362,
+      "size": 1,
+      "hex": "0x20008a7a",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_pc_comm_online": {
+      "addr": 536906363,
+      "size": 1,
+      "hex": "0x20008a7b",
+      "type": "u8",
+      "cType": "volatile uint8_t *",
+      "writable": true
+    },
+    "g_pc_comm_rx_cnt": {
+      "addr": 536906364,
+      "size": 4,
+      "hex": "0x20008a7c",
+      "type": "u32",
+      "cType": "volatile uint32_t *",
+      "writable": true
+    },
+    "g_pc_comm_tx_cnt": {
+      "addr": 536906368,
+      "size": 4,
+      "hex": "0x20008a80",
+      "type": "u32",
+      "cType": "volatile uint32_t *",
+      "writable": true
+    }
+  },
+  "offsets": {
+    "DM_ID": 0,
+    "DM_TORQUE": 24,
+    "DM_POS": 12,
+    "DM_SINGLE_DEG": 16,
+    "DM_TOTAL_DEG": 20,
+    "DM_VEL": 4,
+    "DM_T_MOS": 28,
+    "DM_T_ROTOR": 32,
+    "DM_STATE": 1,
+    "DM_LAST_RX_MS": 40,
+    "DM_STOP_FLAG": 605,
+    "DM_MOTOR_TYPE": 604,
+    "DM_CAN_INS": 600,
+    "DM_COMM_DAEMON": 632,
+    "DM_ANG_KP": 464,
+    "DM_ANG_KI": 468,
+    "DM_ANG_KD": 472,
+    "DM_ANG_MAXOUT": 476,
+    "DM_ANG_DEAD": 480,
+    "DM_ANG_ILIM": 488,
+    "DM_ANG_COEFA": 492,
+    "DM_ANG_COEFB": 496,
+    "DM_ANG_LPF": 500,
+    "DM_SPD_KP": 336,
+    "DM_SPD_KI": 340,
+    "DM_SPD_MAXOUT": 348,
+    "DM_SPD_LPF": 372,
+    "DM_PID_REF": 592,
+    "DJI_ECD": 2,
+    "DJI_SINGLE_DEG": 4,
+    "DJI_SPEED": 8,
+    "DJI_CURRENT": 10,
+    "DJI_TEMP": 12,
+    "DJI_TOTAL_ANGLE": 16,
+    "DJI_CAN_INS": 576,
+    "DJI_SET": 582,
+    "DJI_MOTOR_TYPE": 584,
+    "DJI_STOP_FLAG": 585,
+    "DJI_DAEMON": 588,
+    "DJI_PID_REF": 568,
+    "DAEMON_RELOAD": 0,
+    "DAEMON_TEMP": 8,
+    "CAN_HANDLE": 0,
+    "CAN_TX_ID": 28,
+    "CAN_RX_ID": 52,
+    "DM_IMU_YAW": 16,
+    "DM_IMU_YAW_TOTAL": 20,
+    "DM_IMU_PITCH": 8,
+    "DM_IMU_ROLL": 12,
+    "DM_IMU_CAN_ID": 0,
+    "DM_IMU_MST_ID": 1,
+    "DM_IMU_CAN_INS": 4,
+    "DM_IMU_GYRO_X": 24,
+    "DM_IMU_GYRO_Y": 28,
+    "DM_IMU_GYRO_Z": 32,
+    "DM_IMU_LAST_RX_MS": 68
+  },
+  "nmCount": 1063
+}

@@ -19,6 +19,7 @@ const KNOWN_PROBE_VIDS = new Set(["1366", "FAED", "0D28", "C251"]);
 const KNOWN_PROBE_VID_PIDS = new Set([
   "0483:3748", "0483:374B", "0483:374D", "0483:374E", "0483:374F",
   "0483:3752", "0483:3753", "0483:3754", "0483:3755", "0483:3757",
+  "04D8:00DF",
   "1A86:8010", "1A86:8012",
   "1D50:6017", "1D50:6018",
   "03EB:2111", "03EB:2141",
@@ -40,6 +41,7 @@ const WINUSB_CLASS_GUID = "88BAE032-5A81-49F0-BC3D-A4FF138216D6";
 function friendlyProbeLabel(vid, pid, family) {
   const key = `${vid}:${pid}`;
   if (key === "FAED:4870") return "Horco CMSIS-DAP v2";
+  if (key === "04D8:00DF") return "ATK-HS-V3 CMSIS-DAP";
   if (key === "0D28:0204") return "DAPLink CMSIS-DAP";
   if (vid === "0483") return "ST-Link";
   if (vid === "1366") return "J-Link";
@@ -474,6 +476,23 @@ class OpenOcdSession {
     return "interface/cmsis-dap.cfg";
   }
 
+  _probeSelectArgs(probe) {
+    const out = [];
+    if (!probe) return out;
+    const isCmsis = !probe.family || probe.family === "cmsis-dap";
+    if (isCmsis && /^[0-9A-F]{4}$/i.test(String(probe.vid || "")) && /^[0-9A-F]{4}$/i.test(String(probe.pid || ""))) {
+      out.push("-c", `cmsis-dap vid_pid 0x${String(probe.vid).toLowerCase()} 0x${String(probe.pid).toLowerCase()}`);
+    }
+    const sn = String(probe.serialHint || "").trim();
+    // Windows PnP InstanceId replaces spaces/special chars in USB iSerialNumber with '_'
+    // (e.g. ATK-HS-V3-CMSIS-DAP "ATK 20190528" -> "ATK_20190528"), which breaks OpenOCD exact match.
+    const serialTrusted = sn && !/[_&\s]/.test(sn);
+    if (serialTrusted) {
+      out.push("-c", `adapter serial ${sn}`);
+    }
+    return out;
+  }
+
   async connect({ probe = null, speedKhz = 4000, transport = "swd", quirk = false } = {}) {
     if (this.connected || this.proc || this.socket) {
       await this.disconnect();
@@ -494,9 +513,7 @@ class OpenOcdSession {
     const sdir = this._scriptsDir();
     if (sdir) args.push("-s", sdir);
     args.push("-f", this._interfaceCfg(probe));
-    if (probe && probe.serialHint) {
-      args.push("-c", `adapter serial ${probe.serialHint}`);
-    }
+    args.push(...this._probeSelectArgs(probe));
     if (quirk && (!probe || probe.family === "cmsis-dap")) {
       args.push("-c", "cmsis-dap quirk enable");
     }
@@ -807,9 +824,7 @@ class OpenOcdSession {
     const sdir = this._scriptsDir();
     if (sdir) args.push("-s", sdir);
     args.push("-f", this._interfaceCfg(probe));
-    if (probe && probe.serialHint) {
-      args.push("-c", `adapter serial ${probe.serialHint}`);
-    }
+    args.push(...this._probeSelectArgs(probe));
     if (!probe || probe.family !== "stlink") args.push("-c", `transport select ${transport}`);
     args.push("-f", "target/stm32f4x.cfg");
     args.push("-c", `adapter speed ${speedKhz}`);
