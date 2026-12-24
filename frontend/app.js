@@ -45,10 +45,19 @@ const state = {
   fontScale: 1,
   graphRowHeight: 28,
   detectedFonts: null,
+  uiMode: "full",
+  sidebarCollapsed: false,
+  autoFontSize: true,
+  taskHudMinimized: false,
+  taskHudOpen: false,
+  taskHudMeta: null,
 };
 
 const FONT_STORAGE_KEY = "jft_ui_font";
 const FONT_SIZE_KEY = "jft_font_size_px";
+const FONT_AUTO_KEY = "jft_font_auto";
+const UI_MODE_KEY = "jft_ui_mode";
+const SIDEBAR_COLLAPSED_KEY = "jft_sidebar_collapsed";
 const LATIN_UI_FONT_CANDIDATES = ["Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Inter", "Roboto"];
 const CJK_UI_FONT_CANDIDATES = [
   { id: "PingFang SC", label: "苹方 PingFang SC" },
@@ -224,12 +233,151 @@ function initSystemFonts() {
   applyFontSizePx(savedPx, { save: false, redraw: false });
 }
 
+function computeAutoFontSizePx() {
+  const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+  const vh = window.innerHeight || document.documentElement.clientHeight || 720;
+  if (vw <= 1080 || vh <= 640) return 12;
+  if (vw <= 1360 || vh <= 760) return 13;
+  if (vw <= 1980) return 14;
+  if (vw <= 2700) return 15;
+  return 16;
+}
+
+function applyAutoFontSizeIfEnabled({ redraw = true } = {}) {
+  if (!state.autoFontSize) return;
+  const autoPx = computeAutoFontSizePx();
+  if (autoPx !== state.fontSizePx || redraw) {
+    applyFontSizePx(autoPx, { save: false, redraw });
+  }
+  syncAutoFontBtn();
+}
+
+function syncAutoFontBtn() {
+  const btn = $("btnFontAuto");
+  if (!btn) return;
+  btn.classList.toggle("btn-gold", Boolean(state.autoFontSize));
+  btn.classList.toggle("btn-ghost", !state.autoFontSize);
+}
+
+function setUiMode(mode, { save = true, notify = false } = {}) {
+  const next = mode === "youth" ? "youth" : "full";
+  state.uiMode = next;
+  document.body.classList.toggle("ui-mode-youth", next === "youth");
+  document.querySelectorAll("[data-ui-mode-opt]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.uiModeOpt === next);
+  });
+  if (save) {
+    try { localStorage.setItem(UI_MODE_KEY, next); } catch {}
+  }
+  if (next === "youth") {
+    renderYouthDashboard();
+  } else {
+    requestAnimationFrame(() => {
+      redrawAllCharts();
+      if (gitState?.graph && $("tab-git")?.classList.contains("active")) renderGitGraph(gitState.graph);
+    });
+  }
+  if (notify) {
+    showToast(
+      next === "youth" ? tl("已切换到青春版", "Switched to Lite Mode") : tl("已切换到完整版", "Switched to Full Mode"),
+      next === "youth"
+        ? tl("仅显示电机状态与通信状态（连接 SWD 含海底水母特效）", "Motors & communication only (with ocean jellyfish SWD effect)")
+        : tl("已恢复全部仪表盘、标定、示波器与 Git 工具", "Full dashboard, calibration, scope & Git restored"),
+      "ok",
+      2600
+    );
+  }
+}
+
+function setSidebarCollapsed(collapsed, { save = true } = {}) {
+  const next = Boolean(collapsed);
+  state.sidebarCollapsed = next;
+  document.body.classList.toggle("sidebar-collapsed", next);
+  const btn = $("btnToggleSidebar");
+  if (btn) {
+    btn.textContent = next ? "»" : "«";
+    btn.title = `${next ? t("nav.expand") : t("nav.collapse")} (Ctrl+B)`;
+  }
+  if (save) {
+    try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0"); } catch {}
+  }
+  // Allow CSS width transition to settle, then resize canvases cleanly.
+  setTimeout(() => {
+    redrawAllCharts();
+    if (gitState?.graph && $("tab-git")?.classList.contains("active")) renderGitGraph(gitState.graph);
+  }, 290);
+}
+
+function initDisplayAndModeControls() {
+  let savedMode = "full";
+  try {
+    const raw = localStorage.getItem(UI_MODE_KEY);
+    if (raw === "youth" || raw === "full") savedMode = raw;
+  } catch {}
+  setUiMode(savedMode, { save: false, notify: false });
+
+  let savedCol = null;
+  try { savedCol = localStorage.getItem(SIDEBAR_COLLAPSED_KEY); } catch {}
+  const initCollapsed = savedCol === "1" ? true : (savedCol === "0" ? false : (window.innerWidth > 0 && window.innerWidth < 1100));
+  setSidebarCollapsed(initCollapsed, { save: false });
+
+  let savedAuto = null;
+  try { savedAuto = localStorage.getItem(FONT_AUTO_KEY); } catch {}
+  state.autoFontSize = savedAuto !== "0";
+  if (state.autoFontSize) {
+    applyFontSizePx(computeAutoFontSizePx(), { save: false, redraw: false });
+  }
+  syncAutoFontBtn();
+
+  let resizeRaf = 0;
+  const onViewportChange = () => {
+    if (resizeRaf) cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      if (state.autoFontSize) applyAutoFontSizeIfEnabled({ redraw: false });
+      redrawAllCharts();
+    });
+  };
+  window.addEventListener("resize", onViewportChange);
+
+  // Re-bind matchMedia listener whenever display DPI changes (moving window across monitors).
+  let dpiMq = null;
+  const bindDpiWatcher = () => {
+    if (typeof window.matchMedia !== "function") return;
+    if (dpiMq && dpiMq.removeEventListener) dpiMq.removeEventListener("change", onDpiChange);
+    dpiMq = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    if (dpiMq && dpiMq.addEventListener) dpiMq.addEventListener("change", onDpiChange);
+  };
+  const onDpiChange = () => {
+    bindDpiWatcher();
+    onViewportChange();
+  };
+  bindDpiWatcher();
+
+  const mainPanel = $("mainPanel");
+  if (mainPanel && typeof ResizeObserver === "function") {
+    let roRaf = 0;
+    const ro = new ResizeObserver(() => {
+      if (roRaf) cancelAnimationFrame(roRaf);
+      roRaf = requestAnimationFrame(() => {
+        roRaf = 0;
+        if (state.uiMode !== "youth") redrawAllCharts();
+      });
+    });
+    ro.observe(mainPanel);
+  }
+}
+
 function syncSettingsModalState() {
   const lang = getUiLang();
   document.querySelectorAll("[data-lang-opt]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.langOpt === lang);
   });
+  document.querySelectorAll("[data-ui-mode-opt]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.uiModeOpt === state.uiMode);
+  });
   applyFontSizePx(state.fontSizePx, { save: false, redraw: false });
+  syncAutoFontBtn();
   if (state.detectedFonts) renderFontSelectorOptions(state.detectedFonts);
 }
 
@@ -237,6 +385,8 @@ function applyLanguageChange(lang) {
   setUiLang(lang);
   applyI18nToDom();
   syncSettingsModalState();
+  setSidebarCollapsed(state.sidebarCollapsed, { save: false });
+  renderYouthDashboard();
 
   tunerRenderedBoard = null;
   lastScopePickerSig = "";
@@ -890,6 +1040,7 @@ function triggerBmwIgnitionFlash() {
     clearTimeout(swdIgnitionTimer);
     swdIgnitionTimer = 0;
   }
+  body.classList.remove("swd-ocean-flash");
   body.classList.remove("swd-ignition-flash");
   void body.offsetWidth;
   body.classList.add("swd-ignition-flash");
@@ -902,6 +1053,173 @@ function triggerBmwIgnitionFlash() {
   }, 1920);
 }
 
+let swdOceanTimer = 0;
+function triggerOceanJellyfishFlash() {
+  const body = document.body;
+  if (!body) return;
+  if (swdOceanTimer) {
+    clearTimeout(swdOceanTimer);
+    swdOceanTimer = 0;
+  }
+  body.classList.remove("swd-ignition-flash");
+  body.classList.remove("swd-ocean-flash");
+  void body.offsetWidth;
+  body.classList.add("swd-ocean-flash");
+  swdOceanTimer = setTimeout(() => {
+    body.classList.remove("swd-ocean-flash");
+    swdOceanTimer = 0;
+  }, 2650);
+}
+
+function formatDurationMMSS(ms) {
+  const totalSec = Math.max(0, Math.floor((ms || 0) / 1000));
+  const m = String(Math.floor(totalSec / 60)).padStart(2, "0");
+  const s = String(totalSec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function formatTaskTitle(name) {
+  if (name === "chassis_tau_arm_sweep") {
+    return tl("底盘 TAU_ARM 连续双向扫高辨识", "Chassis TAU_ARM Bidirectional Height Sweep");
+  }
+  if (name === "pitch_gravity_sweep") {
+    return tl("云台 Pitch 重力前馈双向扫角拟合", "Gimbal Pitch Gravity Bidirectional Sweep");
+  }
+  return name || tl("正在执行自动任务", "Running Task");
+}
+
+function updateMiniProgressRing(pct) {
+  const fill = $("sideMiniRingFill");
+  if (!fill) return;
+  const clamped = Math.max(0, Math.min(100, pct));
+  const circumference = 87.96;
+  fill.style.strokeDashoffset = (circumference * (1 - clamped / 100)).toFixed(2);
+}
+
+function renderTaskFocusMetrics(metric) {
+  const wrap = $("taskHudMetrics");
+  if (!wrap) return;
+  if (!metric || typeof metric !== "object") {
+    wrap.innerHTML = "";
+    return;
+  }
+  const chips = [];
+  if (Number.isFinite(metric.targetZ)) {
+    chips.push([tl("目标高度 Z_t", "Target Z_t"), `${metric.targetZ.toFixed(3)} m`]);
+  }
+  if (Number.isFinite(metric.thetaDeg)) {
+    chips.push([tl("当前 Pitch 角", "Pitch Angle"), `${metric.thetaDeg.toFixed(1)} °`]);
+  }
+  if (Number.isFinite(metric.frames)) {
+    const rate = Number.isFinite(metric.hz) ? ` (~${metric.hz} Hz)` : "";
+    chips.push([tl("实测采样帧", "Samples"), `${metric.frames}${rate}`]);
+  }
+  if (Number.isFinite(metric.maxTorqueNm)) {
+    chips.push([tl("当前峰值力矩", "Peak Torque"), `${metric.maxTorqueNm.toFixed(2)} Nm`]);
+  } else if (Number.isFinite(metric.torqueNm)) {
+    chips.push([tl("当前力矩", "Torque"), `${metric.torqueNm.toFixed(2)} Nm`]);
+  }
+  wrap.innerHTML = chips.slice(0, 3).map(([k, v]) => `<div class="task-hud-chip"><span>${escHtml(k)}</span><strong>${escHtml(v)}</strong></div>`).join("");
+}
+
+function playTaskHudFlipIn() {
+  const card = $("taskFocusCard");
+  if (!card) return;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  const originEl = state.uiMode === "youth" ? null : $("sideTaskWidget");
+  const cardRect = card.getBoundingClientRect();
+  if (!cardRect.width || !cardRect.height) return;
+  let dx = 0;
+  let dy = Math.round(window.innerHeight * 0.34);
+  let sx = 0.35;
+  let sy = 0.24;
+  if (originEl) {
+    const r = originEl.getBoundingClientRect();
+    if (r.width > 10 && r.height > 10) {
+      dx = (r.left + r.width / 2) - (cardRect.left + cardRect.width / 2);
+      dy = (r.top + r.height / 2) - (cardRect.top + cardRect.height / 2);
+      sx = Math.max(0.18, Math.min(0.6, r.width / cardRect.width));
+      sy = Math.max(0.12, Math.min(0.5, r.height / cardRect.height));
+    }
+  }
+  card.style.transition = "none";
+  card.style.transform = `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`;
+  card.style.opacity = "0.35";
+  void card.offsetWidth;
+  card.style.transition = "transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease";
+  card.style.transform = "translate(0px, 0px) scale(1, 1)";
+  card.style.opacity = "1";
+}
+
+function openTaskHud() {
+  const overlay = $("taskFocusOverlay");
+  if (!overlay) return;
+  state.taskHudMinimized = false;
+  const wasClosed = !state.taskHudOpen;
+  state.taskHudOpen = true;
+  overlay.classList.remove("hidden");
+  document.body.classList.add("task-focus-open");
+  if (wasClosed) {
+    requestAnimationFrame(() => playTaskHudFlipIn());
+  }
+}
+
+function closeTaskHud({ minimize = false } = {}) {
+  const overlay = $("taskFocusOverlay");
+  if (!overlay) return;
+  if (minimize) state.taskHudMinimized = true;
+  state.taskHudOpen = false;
+  document.body.classList.remove("task-focus-open");
+  overlay.classList.add("hidden");
+}
+
+function updateTaskFocusHud(activeTask, progressEv = null) {
+  const sideWidget = $("sideTaskWidget");
+  if (!activeTask && !progressEv) {
+    state.taskHudMeta = null;
+    state.taskHudMinimized = false;
+    if (sideWidget) sideWidget.classList.remove("has-active-task");
+    updateMiniProgressRing(0);
+    closeTaskHud({ minimize: false });
+    return;
+  }
+
+  const prev = state.taskHudMeta || { startedAt: Date.now(), name: "", phase: "", pct: 0, elapsedMs: 0, metric: null };
+  const name = activeTask?.name || progressEv?.task || prev.name;
+  const isNewTask = !state.taskHudMeta || (name && name !== prev.name);
+  const pct = progressEv
+    ? Math.max(0, Math.min(100, Math.round((progressEv.index / Math.max(1, progressEv.total)) * 100)))
+    : Math.max(0, Math.min(100, Math.round((activeTask?.progress || 0) * 100)));
+  const phase = progressEv?.phase || activeTask?.phase || prev.phase || tl("正在准备...", "Preparing...");
+  const startedAt = isNewTask ? Date.now() : prev.startedAt;
+  const elapsedMs = Number.isFinite(progressEv?.elapsedMs) ? progressEv.elapsedMs : (Date.now() - startedAt);
+  const metric = progressEv?.metric || prev.metric || null;
+
+  state.taskHudMeta = { name, phase, pct, startedAt, elapsedMs, metric };
+
+  if (sideWidget) sideWidget.classList.add("has-active-task");
+  $("sideProgressBar").style.width = `${pct}%`;
+  updateMiniProgressRing(pct);
+
+  $("taskHudTitle").textContent = formatTaskTitle(name);
+  $("taskHudPhase").textContent = phase;
+  $("taskHudBar").style.width = `${pct}%`;
+  $("taskHudPct").textContent = `${pct}%`;
+  let etaText = "";
+  if (pct >= 4 && pct < 100 && elapsedMs > 800) {
+    const remSec = Math.max(1, Math.round((elapsedMs * (100 - pct)) / pct / 1000));
+    etaText = ` · ${t("hud.eta", { sec: remSec })}`;
+    $("taskHudTimer").textContent = `${formatDurationMMSS(elapsedMs)} / ~${formatDurationMMSS(elapsedMs + remSec * 1000)}`;
+  } else {
+    $("taskHudTimer").textContent = formatDurationMMSS(elapsedMs);
+  }
+  $("taskHudSubPct").textContent = `${t("hud.done_pct", { pct })}${etaText}`;
+  renderTaskFocusMetrics(metric);
+
+  if (isNewTask) state.taskHudMinimized = false;
+  if (!state.taskHudMinimized) openTaskHud();
+}
+
 // ==================== Render Status & Telemetry ====================
 function renderStatus(st) {
   const wasConnected = Boolean(state.status?.connected);
@@ -910,7 +1228,8 @@ function renderStatus(st) {
   if (!st) return;
   if (!wasConnected && st.connected) {
     state.commConnSeq += 1;
-    triggerBmwIgnitionFlash();
+    if (state.uiMode === "youth") triggerOceanJellyfishFlash();
+    else triggerBmwIgnitionFlash();
   } else if (wasConnected && !st.connected) {
     state.commConnSeq += 1;
     state.commAutoRunning = false;
@@ -1007,6 +1326,7 @@ function renderStatus(st) {
 
   $("sideTaskState").textContent = st.activeTask ? st.activeTask.phase : t("side.idle");
   $("sideProgressBar").style.width = `${Math.round((st.activeTask?.progress || 0) * 100)}%`;
+  updateTaskFocusHud(st.activeTask || null, null);
 
   const elfId = st.elfInfo?.fwIdentity;
   const mcuId = st.mcuIdentity;
@@ -1032,6 +1352,7 @@ function renderStatus(st) {
   const activeBoard = (st.connected && st.mcuIdentity?.boardName) ? st.mcuIdentity.boardName : state.board;
   renderCalibBoardVisibility(activeBoard);
   updateImuTopBadge(activeBoard, state.telem?.dmImu || null, Boolean(st.connected && state.telem));
+  renderYouthDashboard();
   if (!state.telem) {
     renderStandbyGauges(activeBoard);
   }
@@ -1243,6 +1564,7 @@ function renderDualCommStatus(st, telem) {
     <span>${tl("失败次数统计", "Failure Count")}</span><strong style="color:${totalFails > 0 ? "#fda4af" : "#86efac"}">${escHtml(failCountText)}</strong>
     <span>${tl("最近检测结果", "Last Test Result")}</span><strong style="color:${summaryColor}">${escHtml(summaryText)}</strong>
   `;
+  if (state.uiMode === "youth") renderYouthDashboard();
 }
 
 async function runAutoConnectCommTests(seq) {
@@ -1838,6 +2160,310 @@ function renderStandbyGauges(board) {
       strip.innerHTML = chips.join("");
     }
   }
+
+function fmtYouthVal(v, d = 0) {
+  if (v === null || v === undefined || v === "") return "--";
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toFixed(d) : "--";
+}
+
+function youthTempBarHtml(tempC) {
+  if (tempC === null || tempC === undefined || tempC === "") {
+    return `<div class="youth-temp-rail"><div class="youth-temp-fill ok" style="width:0%"></div></div>`;
+  }
+  const num = Number(tempC);
+  if (!Number.isFinite(num)) return `<div class="youth-temp-rail"><div class="youth-temp-fill ok" style="width:0%"></div></div>`;
+  const pct = Math.max(4, Math.min(100, ((num - 15) / 75) * 100));
+  const cls = num >= 70 ? "err" : num >= 55 ? "warn" : "ok";
+  return `<div class="youth-temp-rail"><div class="youth-temp-fill ${cls}" style="width:${pct.toFixed(0)}%"></div></div>`;
+}
+
+function summarizeCanHealth(canEsr, connected) {
+  if (!connected || !canEsr) {
+    return { cls: "pill-dim", cardCls: "", badge: tl("待机", "Standby"), line1: "CAN1: --", line2: "CAN2: --" };
+  }
+  const fmtBus = (name, e) => {
+    if (!e) return `${name}: --`;
+    if (e.boff) return `${name}: BUS-OFF (TEC=${e.tec})`;
+    if (e.epvf || e.ewgf || e.tec > 0 || e.rec > 0) return `${name}: ${e.lecName} TEC=${e.tec} REC=${e.rec}`;
+    if (e.lec && e.lec !== 0) return `${name}: 0 ${tl("错误", "Err")} (${tl("历史", "Prev")}:${e.lecName})`;
+    return `${name}: 0 ${tl("错误", "Err")}`;
+  };
+  const boff = Boolean(canEsr.can1?.boff || canEsr.can2?.boff);
+  const warn = Boolean(
+    canEsr.can1?.epvf || canEsr.can1?.ewgf || (canEsr.can1?.tec || 0) > 0 || (canEsr.can1?.rec || 0) > 0 ||
+    canEsr.can2?.epvf || canEsr.can2?.ewgf || (canEsr.can2?.tec || 0) > 0 || (canEsr.can2?.rec || 0) > 0
+  );
+  return {
+    cls: boff ? "pill-err" : warn ? "pill-warn" : "pill-ok",
+    cardCls: boff ? "is-err" : warn ? "is-warn" : "is-ok",
+    badge: boff ? tl("BUS-OFF 故障", "BUS-OFF") : warn ? tl("存在错误计数", "Warnings") : tl("正常", "OK"),
+    line1: fmtBus("CAN1", canEsr.can1),
+    line2: fmtBus("CAN2", canEsr.can2),
+  };
+}
+
+function renderYouthDmCard(m, connected) {
+  const b = dmCardBadge(m, connected);
+  const isGm = m.key === "yawMotor" || m.key === "pitchMotor";
+  const axisTypeInfo = isGm ? getGimbalAxisTypeInfo(m.key, m) : null;
+  const name = isGm ? formatGimbalMotorLabel(m.key, m) : m.label;
+  const maxTemp = Math.max(Number(m.tRotor) || 0, Number(m.tMos) || 0);
+  let cardCls = axisTypeInfo?.empty && !b.cardCls ? "is-empty-type" : b.cardCls;
+  let badgeCls = b.cls;
+  let badgeText = b.text;
+  if (connected && m.ready && m.online && !cardCls) {
+    if (maxTemp >= 70) {
+      cardCls = "is-fault";
+      badgeCls = "pill-err";
+      badgeText = tl("过温告警", "Over-Temp");
+    } else if (maxTemp >= 55) {
+      cardCls = "is-warn";
+      badgeCls = "pill-warn";
+      badgeText = tl("▲ 温度偏高", "▲ Warm");
+    }
+  }
+  const liveOk = Boolean(connected && m.ready && m.online);
+  const angVal = liveOk ? (m.legName !== undefined ? fmtYouthVal(m.qDeg, 1) : fmtYouthVal(m.fbAngleDeg, 1)) : "--";
+  const angLbl = m.legName !== undefined ? tl("髋角 q", "Angle q") : tl("反馈角", "Angle");
+  const trqVal = liveOk ? fmtYouthVal(m.torque, 2) : "--";
+  const tempDisp = liveOk && ((m.tRotor !== null && m.tRotor !== undefined) || (m.tMos !== null && m.tMos !== undefined))
+    ? `${fmtYouthVal(m.tRotor, 0)} / ${fmtYouthVal(m.tMos, 0)}<small>°C</small>`
+    : `-- / --<small>°C</small>`;
+  const busLine = m.bus && m.bus !== "--"
+    ? `${m.bus} · tx=0x${Number(m.txId || 0).toString(16)} rx=0x${Number(m.rxId || 0).toString(16)}`
+    : "CAN --";
+  const dmnLine = m.daemonTemp !== undefined ? `${tl("守护", "Dmn")} ${m.daemonTemp}/${m.daemonReload ?? "--"}` : `${tl("守护", "Dmn")} --`;
+  const tempColor = maxTemp >= 70 ? "#fda4af" : maxTemp >= 55 ? "#fcd34d" : "#86efac";
+  return `
+    <div class="youth-motor-card ${cardCls}">
+      <div class="youth-motor-top">
+        <div class="youth-motor-name">${escHtml(name)}</div>
+        <span class="pill ${badgeCls}">${escHtml(badgeText)}</span>
+      </div>
+      <div class="youth-motor-metrics">
+        <div class="youth-metric">
+          <span class="youth-metric-lbl">${escHtml(angLbl)}</span>
+          <div class="youth-metric-val">${angVal}<small>°</small></div>
+        </div>
+        <div class="youth-metric">
+          <span class="youth-metric-lbl">${tl("力矩", "Torque")}</span>
+          <div class="youth-metric-val">${trqVal}<small>Nm</small></div>
+        </div>
+        <div class="youth-metric">
+          <span class="youth-metric-lbl">${tl("转子/MOS 温", "Rotor/MOS")}</span>
+          <div class="youth-metric-val" style="color:${connected && m.ready ? tempColor : "#94a3b8"}">${tempDisp}</div>
+          ${youthTempBarHtml(connected && m.ready ? maxTemp : NaN)}
+        </div>
+      </div>
+      <div class="youth-motor-foot"><span>${escHtml(busLine)}</span><span>${escHtml(dmnLine)}</span></div>
+    </div>
+  `;
+}
+
+function renderYouthDjiCard(m, connected) {
+  const b = djiCardBadge(m, connected);
+  const tVal = Number(m.tempC);
+  let cardCls = b.cardCls;
+  let badgeCls = b.cls;
+  let badgeText = b.text;
+  if (connected && m.ready && m.online && !cardCls && Number.isFinite(tVal)) {
+    if (tVal >= 70) {
+      cardCls = "is-fault";
+      badgeCls = "pill-err";
+      badgeText = tl("过温告警", "Over-Temp");
+    } else if (tVal >= 55) {
+      cardCls = "is-warn";
+      badgeCls = "pill-warn";
+      badgeText = tl("▲ 温度偏高", "▲ Warm");
+    }
+  }
+  const liveOk = Boolean(connected && m.ready && m.online);
+  const hasTemp = liveOk && m.tempC !== null && m.tempC !== undefined && Number.isFinite(Number(m.tempC));
+  const tempColor = hasTemp ? (tVal >= 70 ? "#fda4af" : tVal >= 55 ? "#fcd34d" : "#86efac") : "#94a3b8";
+  const busLine = m.bus && m.bus !== "--"
+    ? `${m.bus} · 0x${Number(m.rxId || 0).toString(16) || "--"}`
+    : "CAN --";
+  const dmnLine = m.daemonTemp !== undefined ? `${tl("守护", "Dmn")} ${m.daemonTemp}/${m.daemonReload ?? "--"}` : `${tl("守护", "Dmn")} --`;
+  return `
+    <div class="youth-motor-card ${cardCls}">
+      <div class="youth-motor-top">
+        <div class="youth-motor-name">${escHtml(m.label)}</div>
+        <span class="pill ${badgeCls}">${escHtml(badgeText)}</span>
+      </div>
+      <div class="youth-motor-metrics">
+        <div class="youth-metric">
+          <span class="youth-metric-lbl">${tl("转速", "Speed")}</span>
+          <div class="youth-metric-val">${liveOk ? fmtYouthVal(m.speedRpm, 0) : "--"}<small>rpm</small></div>
+        </div>
+        <div class="youth-metric">
+          <span class="youth-metric-lbl">${tl("电流", "Current")}</span>
+          <div class="youth-metric-val">${liveOk ? fmtYouthVal(m.realCurrent, 0) : "--"}<small>mA</small></div>
+        </div>
+        <div class="youth-metric">
+          <span class="youth-metric-lbl">${tl("温度", "Temp")}</span>
+          <div class="youth-metric-val" style="color:${tempColor}">${hasTemp ? fmtYouthVal(m.tempC, 0) : "--"}<small>°C</small></div>
+          ${youthTempBarHtml(hasTemp ? m.tempC : null)}
+        </div>
+      </div>
+      <div class="youth-motor-foot"><span>${escHtml(busLine)}</span><span>${escHtml(dmnLine)}</span></div>
+    </div>
+  `;
+}
+
+function renderYouthDashboard() {
+  const commGrid = $("youthCommGrid");
+  const motorsBody = $("youthMotorsBody");
+  if (!commGrid || !motorsBody) return;
+
+  const st = state.status;
+  const telem = state.telem;
+  const connected = Boolean(st?.connected);
+  const board = (connected && st?.mcuIdentity?.boardName) ? st.mcuIdentity.boardName : (st?.config?.activeBoard || state.board || "CHASSIS");
+  const peer = board === "CHASSIS" ? "GIMBAL" : board === "GIMBAL" ? "CHASSIS" : "LOOPBACK";
+  const isGimbalCapable = board === "GIMBAL" || board === "ONE";
+  if ($("youthBoardBadge")) $("youthBoardBadge").textContent = board;
+
+  // 1) SWD Debug Link Card
+  const idMatch = st?.identityMatch;
+  const probeSel = $("selProbe");
+  const probeLabel = probeSel && probeSel.value !== "" ? (probeSel.options[probeSel.selectedIndex]?.text || "SWD") : tl("未选择探针", "No Probe");
+  const swdCls = !connected ? "pill-off" : (idMatch?.ok ? "pill-ok" : "pill-warn");
+  const swdCardCls = !connected ? "" : (idMatch?.ok ? "is-ok" : "is-warn");
+  const swdBadge = !connected ? tl("未连接", "Offline") : (idMatch?.ok ? tl("● 正常在线", "● Online") : tl("签名不一致", "Mismatch"));
+  const swdSub = !connected
+    ? tl("点击顶部「连接 SWD」开始监视", "Click Connect SWD to start")
+    : (idMatch?.ok ? tl("JFT1 签名匹配", "JFT1 Verified") : tl("请切回完整版重新烧录一致固件", "Switch to Full mode to flash"));
+
+  // 2) CAN1 / CAN2 Bus Card
+  const canSum = summarizeCanHealth(telem?.canEsr, connected);
+
+  // 3) Dual-Board CAN2 Link Card
+  const pfx = board === "CHASSIS" ? "g_chassis" : "g_gimbal";
+  const raw = telem?.raw || null;
+  const dualOnline = raw ? raw[`${pfx}_dual_online`] : undefined;
+  const dualRx = raw ? raw[`${pfx}_comm_rx_cnt`] : undefined;
+  const dualLast = state.lastDualCommResult;
+  const dualFails = state.commFailCount || 0;
+  let dualCls = "pill-off", dualCardCls = "", dualBadge = tl("未连接", "Offline");
+  let dualMain = `${board} ↔ ${peer}`;
+  if (connected) {
+    if (state.commAutoRunning) {
+      dualCls = "pill-warn"; dualCardCls = "is-warn"; dualBadge = tl("测试中...", "Testing...");
+    } else if (dualLast?.error) {
+      dualCls = "pill-err"; dualCardCls = "is-err"; dualBadge = tl("✕ 通信失败", "✕ Failed");
+    } else if (dualLast?.ok || dualOnline === 1) {
+      dualCls = dualFails > 0 ? "pill-warn" : "pill-ok";
+      dualCardCls = dualFails > 0 ? "is-warn" : "is-ok";
+      dualBadge = tl("● 双向连通", "● Online");
+    } else if (dualOnline === 0) {
+      dualCls = "pill-err"; dualCardCls = "is-err"; dualBadge = tl("✕ 离线", "✕ Offline");
+    } else {
+      dualCls = "pill-dim"; dualBadge = tl("等待读取", "Waiting");
+    }
+    dualMain = `rx=${dualRx ?? "--"}${dualLast?.ok ? ` · RTT ${dualLast.rttMs} ms` : ""} · ${tl("失败", "Fails")} ${dualFails}`;
+  }
+  const canTestDisabled = Boolean($("btnTestDualComm")?.disabled);
+  const resetDisabled = (dualFails + (state.pcCommFailCount || 0)) === 0;
+
+  // 4) External Device Card (DM-IMU-L1 & Mini-PC USB on Gimbal/One)
+  let extCls = "pill-dim", extCardCls = "", extBadge = tl("仅云台板检测", "Gimbal Only");
+  let extMain = tl("切换云台板后显示 DM-IMU 与小电脑 USB", "Connect Gimbal C-board for IMU & Mini-PC");
+  let extFoot = `<span>${tl("当前板卡", "Board")}: ${escHtml(board)}</span>`;
+  if (isGimbalCapable) {
+    const imu = telem?.dmImu;
+    const ib = dmImuBadge(imu, connected);
+    const pcOnline = raw ? raw.g_pc_comm_online : undefined;
+    const pcLast = state.lastPcCommResult;
+    const pcFails = state.pcCommFailCount || 0;
+    const pcOk = pcLast?.ok || pcOnline === 1;
+    const pcBad = Boolean(pcLast?.error || pcOnline === 0);
+    if (!connected) {
+      extCls = "pill-off"; extCardCls = ""; extBadge = tl("待机", "Standby");
+      extMain = `DM-IMU: -- · Mini-PC: --`;
+    } else {
+      const imuOk = Boolean(imu?.ready && imu.online);
+      extCls = (imuOk && pcOk) ? "pill-ok" : (pcBad || !imuOk ? "pill-err" : "pill-warn");
+      extCardCls = (imuOk && pcOk) ? "is-ok" : (pcBad || !imuOk ? "is-err" : "is-warn");
+      extBadge = (imuOk && pcOk) ? tl("● 全部在线", "● All Online") : (imuOk ? tl("IMU 在线 · PC 离线", "IMU OK · PC Off") : tl("存在异常", "Alert"));
+      const hzTxt = imu?.ready && Number.isFinite(imu.eulerHz) ? ` ${imu.eulerHz}Hz` : "";
+      extMain = `IMU: ${ib.shortText}${hzTxt} · PC: ${pcOk ? tl("在线", "OK") : pcBad ? tl("离线", "Off") : "--"} (${tl("失败", "Fails")} ${pcFails})`;
+    }
+    const pcDisabled = Boolean($("btnTestPcComm")?.disabled);
+    extFoot = `<span>${tl("小电脑 USB CDC", "Mini-PC USB")}</span><button type="button" class="btn btn-sm btn-ghost" data-youth-act="pc-test" ${pcDisabled ? "disabled" : ""}>${tl("测试", "Test")}</button>`;
+  }
+
+  const nextCommHtml = `
+    <div class="youth-comm-card ${swdCardCls}">
+      <div class="youth-comm-head"><span class="youth-comm-title">${escHtml(t("youth.swd_title"))}</span><span class="pill ${swdCls}">${escHtml(swdBadge)}</span></div>
+      <div class="youth-comm-main">${escHtml(probeLabel)}</div>
+      <div class="youth-comm-sub"><span>${escHtml(swdSub)}</span></div>
+    </div>
+    <div class="youth-comm-card ${canSum.cardCls}">
+      <div class="youth-comm-head"><span class="youth-comm-title">${escHtml(t("youth.can_title"))}</span><span class="pill ${canSum.cls}">${escHtml(canSum.badge)}</span></div>
+      <div class="youth-comm-main">${escHtml(canSum.line1)}<br/>${escHtml(canSum.line2)}</div>
+      <div class="youth-comm-sub"><span>${tl("硬件错误计数器 (ESR)", "Hardware ESR")}</span></div>
+    </div>
+    <div class="youth-comm-card ${dualCardCls}">
+      <div class="youth-comm-head"><span class="youth-comm-title">${escHtml(t("youth.dual_title"))}</span><span class="pill ${dualCls}">${escHtml(dualBadge)}</span></div>
+      <div class="youth-comm-main">${escHtml(dualMain)}</div>
+      <div class="youth-comm-sub">
+        <span>${resetDisabled ? "" : `<button type="button" class="btn btn-sm btn-ghost" data-youth-act="reset-fails">${tl("清零", "Reset")}</button>`}</span>
+        <button type="button" class="btn btn-sm btn-gold" data-youth-act="dual-test" ${canTestDisabled ? "disabled" : ""}>${tl("测试", "Test")}</button>
+      </div>
+    </div>
+    <div class="youth-comm-card ${extCardCls}">
+      <div class="youth-comm-head"><span class="youth-comm-title">${escHtml(t("youth.ext_title"))}</span><span class="pill ${extCls}">${escHtml(extBadge)}</span></div>
+      <div class="youth-comm-main">${escHtml(extMain)}</div>
+      <div class="youth-comm-sub">${extFoot}</div>
+    </div>
+  `;
+  const commUrgentKey = `${connected}|${board}|${swdBadge}|${canSum.badge}|${dualBadge}|${extBadge}|${canTestDisabled}|${resetDisabled}|${getUiLang()}`;
+  const nowTs = Date.now();
+  if (commGrid.dataset.urgentKey !== commUrgentKey || !commGrid._lastRenderAt || (nowTs - commGrid._lastRenderAt) >= 260) {
+    commGrid.dataset.urgentKey = commUrgentKey;
+    commGrid._lastRenderAt = nowTs;
+    commGrid.innerHTML = nextCommHtml;
+  }
+
+  // Motor Groups
+  const motors = (connected && telem?.motors) ? telem.motors : makeStandbyMotors(board);
+  const countOnline = (list) => connected ? list.filter((m) => m.ready && m.online).length : 0;
+  const groups = [];
+  if (motors.gimbal?.length) {
+    groups.push(`
+      <div>
+        <div class="youth-group-head"><h3>${tl("云台关节电机", "Gimbal Joint Motors")}</h3><span>${countOnline(motors.gimbal)} / ${motors.gimbal.length} ${tl("在线", "Online")}</span></div>
+        <div class="youth-motor-grid two-wide">${motors.gimbal.map((m) => renderYouthDmCard(m, connected)).join("")}</div>
+      </div>
+    `);
+  }
+  if (motors.shoot?.length) {
+    groups.push(`
+      <div>
+        <div class="youth-group-head"><h3>${tl("发射机构电机 (M3508 / M2006)", "Shooter Motors (M3508 / M2006)")}</h3><span>${countOnline(motors.shoot)} / ${motors.shoot.length} ${tl("在线", "Online")}</span></div>
+        <div class="youth-motor-grid three-wide">${motors.shoot.map((m) => renderYouthDjiCard(m, connected)).join("")}</div>
+      </div>
+    `);
+  }
+  if (motors.hips?.length) {
+    groups.push(`
+      <div>
+        <div class="youth-group-head"><h3>${tl("底盘四腿髋关节电机 (DM4340)", "Chassis 4-Leg Hip Motors (DM4340)")}</h3><span>${countOnline(motors.hips)} / ${motors.hips.length} ${tl("在线", "Online")}</span></div>
+        <div class="youth-motor-grid">${motors.hips.map((m) => renderYouthDmCard(m, connected)).join("")}</div>
+      </div>
+    `);
+  }
+  if (motors.wheels?.length) {
+    groups.push(`
+      <div>
+        <div class="youth-group-head"><h3>${tl("底盘四轮行走电机 (M3508 + C620)", "Chassis 4-Wheel Drive (M3508 + C620)")}</h3><span>${countOnline(motors.wheels)} / ${motors.wheels.length} ${tl("在线", "Online")}</span></div>
+        <div class="youth-motor-grid">${motors.wheels.map((m) => renderYouthDjiCard(m, connected)).join("")}</div>
+      </div>
+    `);
+  }
+  motorsBody.innerHTML = groups.join("");
+}
 
   function renderTelemetry(snap) {
   state.telem = snap;
@@ -3798,6 +4424,7 @@ function startEvents() {
   es.addEventListener("progress", (ev) => {
     const d = JSON.parse(ev.data);
     $("sideProgressBar").style.width = `${Math.round((d.index / Math.max(1, d.total)) * 100)}%`;
+    updateTaskFocusHud(state.status?.activeTask || { name: d.task, phase: d.phase, progress: d.index / Math.max(1, d.total) }, d);
   });
   es.addEventListener("serial_imu", (ev) => {
     const d = JSON.parse(ev.data);
@@ -3837,9 +4464,18 @@ $("settingsModal")?.addEventListener("click", (e) => {
   if (e.target === $("settingsModal")) closeSettingsModal();
 });
 window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+    const tag = (document.activeElement?.tagName || "").toUpperCase();
+    if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && state.uiMode !== "youth") {
+      e.preventDefault();
+      setSidebarCollapsed(!state.sidebarCollapsed, { save: true });
+      return;
+    }
+  }
   if (e.key === "Escape") {
     if ($("settingsModal") && !$("settingsModal").classList.contains("hidden")) closeSettingsModal();
-    if ($("toolchainModal") && !$("toolchainModal").classList.contains("hidden")) closeToolchainModal();
+    else if ($("toolchainModal") && !$("toolchainModal").classList.contains("hidden")) closeToolchainModal();
+    else if (state.taskHudOpen) closeTaskHud({ minimize: true });
   }
 });
 
@@ -4321,33 +4957,84 @@ document.querySelectorAll("[data-lang-opt]").forEach((btn) => {
   });
 });
 $("rngFontSize")?.addEventListener("input", (e) => {
+  state.autoFontSize = false;
+  try { localStorage.setItem(FONT_AUTO_KEY, "0"); } catch {}
+  syncAutoFontBtn();
   applyFontSizePx(Number(e.target.value), { save: true, redraw: true });
+});
+$("btnFontAuto")?.addEventListener("click", () => {
+  state.autoFontSize = true;
+  try { localStorage.setItem(FONT_AUTO_KEY, "1"); localStorage.removeItem(FONT_SIZE_KEY); } catch {}
+  const autoPx = computeAutoFontSizePx();
+  applyFontSizePx(autoPx, { save: false, redraw: true });
+  syncAutoFontBtn();
+  showToast(tl("已启用屏幕自适应字号", "Auto Display Scale Enabled"), `${autoPx} px`, "ok", 1800);
 });
 document.querySelectorAll("[data-font-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
+    state.autoFontSize = false;
+    try { localStorage.setItem(FONT_AUTO_KEY, "0"); } catch {}
+    syncAutoFontBtn();
     const px = Number(btn.dataset.fontPreset);
     applyFontSizePx(px, { save: true, redraw: true });
     showToast(tl("字体大小已调整", "Font Size Updated"), `${px} px`, "ok", 1800);
   });
 });
+document.querySelectorAll("[data-ui-mode-opt]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    setUiMode(btn.dataset.uiModeOpt, { save: true, notify: true });
+  });
+});
+$("btnToggleSidebar")?.addEventListener("click", () => {
+  setSidebarCollapsed(!state.sidebarCollapsed, { save: true });
+});
+$("btnSideMiniRing")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (state.taskHudMeta) openTaskHud();
+});
+$("sideTaskWidget")?.addEventListener("click", () => {
+  if (state.taskHudMeta) openTaskHud();
+});
+$("btnTaskHudMinimize")?.addEventListener("click", () => closeTaskHud({ minimize: true }));
+$("btnTaskHudAbort")?.addEventListener("click", () => withBusy($("btnTaskHudAbort"), tl("⏳ 中止中...", "⏳ Aborting..."), tl("中止当前标定任务", "Abort Active Task"), async () => {
+  await rpc("calib.abort");
+  showToast(tl("已发送中止信号", "Abort Sent"), tl("正在安全恢复原始状态", "Safely restoring state"), "warn");
+}));
+$("youthCommGrid")?.addEventListener("click", (e) => {
+  const actBtn = e.target.closest("[data-youth-act]");
+  if (!actBtn || actBtn.disabled) return;
+  const act = actBtn.dataset.youthAct;
+  if (act === "dual-test") $("btnTestDualComm")?.click();
+  else if (act === "pc-test") $("btnTestPcComm")?.click();
+  else if (act === "reset-fails") $("btnResetCommFails")?.click();
+});
 $("btnResetSettings")?.addEventListener("click", () => {
   try {
     localStorage.removeItem(FONT_STORAGE_KEY);
     localStorage.removeItem(FONT_SIZE_KEY);
+    localStorage.removeItem(FONT_AUTO_KEY);
+    localStorage.removeItem(UI_MODE_KEY);
+    localStorage.removeItem(SIDEBAR_COLLAPSED_KEY);
   } catch {}
+  state.autoFontSize = true;
   if (state.detectedFonts) applyUiFontPreference("auto", state.detectedFonts);
-  applyFontSizePx(14, { save: true, redraw: true });
+  applyFontSizePx(computeAutoFontSizePx(), { save: false, redraw: true });
+  syncAutoFontBtn();
+  setUiMode("full", { save: false, notify: false });
+  setSidebarCollapsed(window.innerWidth > 0 && window.innerWidth < 1100, { save: false });
   applyLanguageChange("zh");
-  showToast("已恢复默认显示设置", "简体中文 · 14 px · 自动系统字体", "ok", 2200);
+  showToast("已恢复默认显示设置", "简体中文 · 自动屏幕字号 · 完整版 · 自动系统字体", "ok", 2200);
 });
 
 (async function init() {
   try {
     applyI18nToDom();
     initSystemFonts();
+    initDisplayAndModeControls();
     syncSettingsModalState();
     syncUpdateControlsLabel();
     renderCalibBoardVisibility(state.board);
+    renderYouthDashboard();
     renderStatus(await rpc("status.get"));
     refreshToolchainStatus().catch(() => {});
     await refreshBackups();

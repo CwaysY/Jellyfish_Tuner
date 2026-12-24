@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <defs>
-    <radialGradient id="sbJellyBell" cx="42%" cy="34%" r="64%">
-      <stop offset="0%" stop-color="#E5B8F5"/>
-      <stop offset="58%" stop-color="#CC8FE2"/>
-      <stop offset="100%" stop-color="#AE6BC8"/>
+    <radialGradient id="sbJellyBell" cx="42%" cy="32%" r="66%">
+      <stop offset="0%" stop-color="#F2CAFF"/>
+      <stop offset="56%" stop-color="#D491EB"/>
+      <stop offset="100%" stop-color="#AD62CA"/>
     </radialGradient>
     <linearGradient id="sbJellyRim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#D79EEB"/>
-      <stop offset="100%" stop-color="#BA78D5"/>
+      <stop offset="0%" stop-color="#DDA2F0"/>
+      <stop offset="100%" stop-color="#B972D4"/>
     </linearGradient>
   </defs>
   <!-- Outer crisp white cartoon outline layer -->
@@ -16,7 +16,7 @@
     <path d="M 26.2 34 C 28.4 40.5 24.0 46.5 26.8 52.5 C 28.2 55.8 25.4 58.5 24.4 61.2" stroke-width="5.6"/>
     <path d="M 37.5 34 C 35.4 40 39.6 46 37.2 51.5 C 35.8 54.8 37.0 56.5 38.2 58.0" stroke-width="5.6"/>
     <path d="M 46.8 33 C 49.0 38.5 45.2 44 47.6 49.0 C 48.6 51.5 46.8 53.2 46.0 54.6" stroke-width="5.6"/>
-    <path d="M 11.5 29 C 9.8 14.5 20.5 6.0 32.8 6.2 C 45.2 6.4 53.6 15.5 52.0 29 C 52.0 31.8 11.5 31.8 11.5 29 Z" stroke-width="3.8"/>
+    <path d="M 11.5 29 C 9.8 14.0 20.5 5.6 32.8 5.8 C 45.2 6.0 53.6 15.0 52.0 29 C 52.0 31.8 11.5 31.8 11.5 29 Z" stroke-width="3.8"/>
     <path d="M 11.2 29.5 C 9.2 30.8 9.5 34.4 13.8 34.5 C 18.0 35.4 24.2 35.5 31.8 35.2 C 39.4 35.5 45.6 35.4 50.2 34.4 C 54.4 34.2 54.8 30.8 52.4 29.3 C 46.5 31.4 18.0 31.5 11.2 29.5 Z" stroke-width="3.6"/>
   </g>
   <!-- Four wavy tentacles -->
@@ -27,19 +27,30 @@
     <path d="M 46.8 33 C 49.0 38.5 45.2 44 47.6 49.0 C 48.6 51.5 46.8 53.2 46.0 54.6"/>
   </g>
   <!-- Jellyfish bell dome -->
-  <path d="M 11.5 29 C 9.8 14.5 20.5 6.0 32.8 6.2 C 45.2 6.4 53.6 15.5 52.0 29 C 52.0 31.8 11.5 31.8 11.5 29 Z" fill="url(#sbJellyBell)"/>
+  <path d="M 11.5 29 C 9.8 14.0 20.5 5.6 32.8 5.8 C 45.2 6.0 53.6 15.0 52.0 29 C 52.0 31.8 11.5 31.8 11.5 29 Z" fill="url(#sbJellyBell)"/>
   <!-- Zigzag ice-lavender highlight on upper-left bell -->
-  <path d="M 15.0 25.2 L 17.6 21.8 L 16.4 19.6 L 20.4 16.0 L 19.8 13.8 L 24.8 10.6" fill="none" stroke="#DCEBFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
-  <!-- Characteristic plum-burgundy spots -->
+  <path d="M 15.2 22.8 L 17.4 19.4 L 16.2 17.2 L 20.0 13.8 L 19.5 11.8 L 24.2 9.0" fill="none" stroke="#E0F2FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+  <!-- Characteristic plum-burgundy spots placed on upper bell to frame the smiling face -->
   <g fill="#7F3F64">
-    <ellipse cx="38.2" cy="14.2" rx="4.6" ry="3.0" transform="rotate(14 38.2 14.2)"/>
-    <ellipse cx="29.4" cy="17.2" rx="2.7" ry="1.8" transform="rotate(-10 29.4 17.2)"/>
-    <ellipse cx="23.2" cy="22.8" rx="4.0" ry="2.5" transform="rotate(-12 23.2 22.8)"/>
-    <ellipse cx="42.8" cy="22.4" rx="4.2" ry="2.8" transform="rotate(-16 42.8 22.4)"/>
-    <ellipse cx="32.4" cy="25.0" rx="2.9" ry="2.0" transform="rotate(8 32.4 25.0)"/>
-    <ellipse cx="16.4" cy="27.2" rx="1.6" ry="1.2" transform="rotate(-15 16.4 27.2)"/>
+    <ellipse cx="38.6" cy="12.2" rx="4.2" ry="2.7" transform="rotate(14 38.6 12.2)"/>
+    <ellipse cx="29.4" cy="14.2" rx="2.5" ry="1.7" transform="rotate(-10 29.4 14.2)"/>
+    <ellipse cx="44.8" cy="18.2" rx="3.3" ry="2.2" transform="rotate(-18 44.8 18.2)"/>
+    <ellipse cx="19.8" cy="17.8" rx="2.2" ry="1.5" transform="rotate(-12 19.8 17.8)"/>
   </g>
   <!-- Ruffled bell rim skirt & subtle sheen -->
   <path d="M 11.2 29.5 C 9.2 30.8 9.5 34.4 13.8 34.5 C 18.0 35.4 24.2 35.5 31.8 35.2 C 39.4 35.5 45.6 35.4 50.2 34.4 C 54.4 34.2 54.8 30.8 52.4 29.3 C 46.5 31.4 18.0 31.5 11.2 29.5 Z" fill="url(#sbJellyRim)" stroke="#9A5AB4" stroke-width="0.9"/>
   <path d="M 16.5 32.5 Q 21.5 33.4 26.5 32.5 M 33.0 32.7 Q 38.0 33.4 43.0 32.5" fill="none" stroke="#F4E2FF" stroke-width="1.3" stroke-linecap="round" opacity="0.82"/>
+  <!-- Cute smiling face -->
+  <g>
+    <!-- Soft rosy blush cheeks -->
+    <ellipse cx="22.8" cy="26.2" rx="3.2" ry="1.8" fill="#FF92C2" opacity="0.72"/>
+    <ellipse cx="41.2" cy="26.2" rx="3.2" ry="1.8" fill="#FF92C2" opacity="0.72"/>
+    <!-- Expressive dark oval eyes with catchlights -->
+    <ellipse cx="26.0" cy="23.0" rx="2.25" ry="2.75" fill="#2A1233"/>
+    <ellipse cx="38.0" cy="23.0" rx="2.25" ry="2.75" fill="#2A1233"/>
+    <circle cx="25.2" cy="21.9" r="0.95" fill="#FFFFFF"/>
+    <circle cx="37.2" cy="21.9" r="0.95" fill="#FFFFFF"/>
+    <!-- Sweet happy smile -->
+    <path d="M 28.0 26.2 Q 32.0 30.1 36.0 26.2" fill="none" stroke="#2A1233" stroke-width="2.0" stroke-linecap="round"/>
+  </g>
 </svg>

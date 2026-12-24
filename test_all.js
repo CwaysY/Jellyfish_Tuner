@@ -1369,6 +1369,34 @@ async function main() {
   assert(appImuJs.includes("renderDmImuCard") && appImuJs.includes("dmImuBadge") && appImuJs.includes("updateImuTopBadge"), "app.js must implement external DM-IMU status rendering");
   console.log("  OK buildDmImuSnapshot states (uninit/no_data/active/polling/Hz/euler_lost/timeout) & UI integration");
 
+  console.log("=== 11. Dual-Mode UI, Smiling Icon, Sidebar, Task HUD, Ocean Effect & DPI Launcher ===");
+  const svgIcon = fs.readFileSync(path.join(ROOT, "frontend/jellyfish.svg"), "utf8");
+  assert(svgIcon.includes("#2A1233") && svgIcon.includes("Q 32.0 30.1 36.0 26.2"), "jellyfish.svg must include smiling face eyes & mouth");
+  assert(fs.statSync(path.join(ROOT, "frontend/favicon.png")).size > 5000, "favicon.png must be generated");
+  const icoBuf = fs.readFileSync(path.join(ROOT, "bin/jellyfish.ico"));
+  assert.strictEqual(icoBuf.readUInt16LE(2), 1, "bin/jellyfish.ico must be valid ICO");
+  assert(icoBuf.readUInt16LE(4) >= 4, "bin/jellyfish.ico must contain multi-resolution frames");
+
+  const idxV12 = fs.readFileSync(path.join(ROOT, "frontend/index.html"), "utf8");
+  const cssV12 = fs.readFileSync(path.join(ROOT, "frontend/styles.css"), "utf8");
+  const appV12 = fs.readFileSync(path.join(ROOT, "frontend/app.js"), "utf8");
+  const i18nV12 = fs.readFileSync(path.join(ROOT, "frontend/i18n.js"), "utf8");
+  const launcherCs = fs.readFileSync(path.join(ROOT, "bin/launcher.cs"), "utf8");
+
+  assert(idxV12.includes('id="uiModeSwitch"') && idxV12.includes('id="youthDashboard"'), "index.html must include Youth/Full mode switch & youth dashboard");
+  assert(idxV12.includes('id="btnToggleSidebar"') && idxV12.includes('id="btnSideMiniRing"'), "index.html must include collapsible sidebar toggle & mini progress ring");
+  assert(idxV12.includes('id="taskFocusOverlay"') && idxV12.includes('id="taskFocusCard"'), "index.html must include centered Task Focus HUD");
+  assert(idxV12.includes('id="oceanConnectStage"') && idxV12.includes("ocean-jelly-hero") && idxV12.includes("ocean-kelp-bed"), "index.html must include underwater ocean jellyfish SWD effect");
+  assert(!idxV12.includes("急停 [SPACE]"), "index.html must not reintroduce removed software E-Stop button");
+  assert(cssV12.includes("container-name: mainpanel") && cssV12.includes("@container mainpanel"), "styles.css must use container queries on main-panel");
+  assert(cssV12.includes("body.ui-mode-youth") && cssV12.includes("body.sidebar-collapsed") && cssV12.includes("body.swd-ocean-flash"), "styles.css must define youth, collapsed sidebar & ocean flash states");
+  assert(appV12.includes("triggerOceanJellyfishFlash") && appV12.includes("renderYouthDashboard") && appV12.includes("updateTaskFocusHud") && appV12.includes("ResizeObserver"), "app.js must implement ocean flash, youth dashboard, task HUD & ResizeObserver");
+  assert(i18nV12.includes('"mode.youth"') && i18nV12.includes('"hud.calibrating"') && i18nV12.includes('"youth.comm_title"'), "i18n.js must include new bilingual keys");
+  assert(launcherCs.includes("SetProcessDpiAwarenessContext") && launcherCs.includes("window_placement") && launcherCs.includes("WorkingArea"), "launcher.cs must enable PerMonitorV2 DPI & clean stale monitor bounds");
+  const calSrc = fs.readFileSync(path.join(ROOT, "backend/calibrator.js"), "utf8");
+  assert(calSrc.includes("elapsedMs: now - sweepStartMs") && calSrc.includes("targetZ: Number(cmdZ.toFixed(3))"), "calibrator.js progress events must include elapsedMs & live telemetry metric");
+  console.log("  OK smiling icon assets, dual-mode Youth/Full UI, collapsible sidebar, Task Focus HUD, ocean effect & DPI launcher checks");
+
   console.log("\nALL OFFLINE VERIFICATION CHECKS PASSED!");
 }
 

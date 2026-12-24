@@ -80,7 +80,19 @@ namespace JellyfishLauncher
         }
 
         private const int SW_SHOWMAXIMIZED = 3;
+        private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_NOACTIVATE = 0x0010;
+        private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [DllImport("user32.dll")]
         private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
@@ -100,7 +112,72 @@ namespace JellyfishLauncher
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
-        private static bool TryMaximizeEdgeWindow(List<int> pids)
+        private static void EnablePerMonitorDpiAwareness()
+        {
+            try
+            {
+                if (SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) return;
+            }
+            catch { }
+            try { SetProcessDPIAware(); } catch { }
+        }
+
+        private static void RemoveJsonObjectProperty(string filePath, string propName)
+        {
+            try
+            {
+                if (!File.Exists(filePath)) return;
+                string raw = File.ReadAllText(filePath, Encoding.UTF8);
+                string token = "\"" + propName + "\"";
+                int keyIdx = raw.IndexOf(token, StringComparison.Ordinal);
+                if (keyIdx < 0) return;
+                int colon = raw.IndexOf(':', keyIdx + token.Length);
+                if (colon < 0) return;
+                int objStart = colon + 1;
+                while (objStart < raw.Length && char.IsWhiteSpace(raw[objStart])) objStart++;
+                if (objStart >= raw.Length || raw[objStart] != '{') return;
+                int depth = 0;
+                int objEnd = -1;
+                bool inStr = false;
+                for (int i = objStart; i < raw.Length; i++)
+                {
+                    char c = raw[i];
+                    if (inStr)
+                    {
+                        if (c == '\\') { i++; continue; }
+                        if (c == '"') inStr = false;
+                        continue;
+                    }
+                    if (c == '"') { inStr = true; continue; }
+                    if (c == '{') depth++;
+                    else if (c == '}')
+                    {
+                        depth--;
+                        if (depth == 0) { objEnd = i; break; }
+                    }
+                }
+                if (objEnd < 0) return;
+                int cutStart = keyIdx;
+                int cutEnd = objEnd + 1;
+                int after = cutEnd;
+                while (after < raw.Length && char.IsWhiteSpace(raw[after])) after++;
+                if (after < raw.Length && raw[after] == ',')
+                {
+                    cutEnd = after + 1;
+                }
+                else
+                {
+                    int before = cutStart - 1;
+                    while (before >= 0 && char.IsWhiteSpace(raw[before])) before--;
+                    if (before >= 0 && raw[before] == ',') cutStart = before;
+                }
+                string updated = raw.Remove(cutStart, cutEnd - cutStart);
+                File.WriteAllText(filePath, updated, Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        private static bool TryMaximizeEdgeWindow(List<int> pids, int targetX, int targetY, int targetW, int targetH)
         {
             var pidSet = new HashSet<uint>();
             foreach (int pid in pids) if (pid > 0) pidSet.Add((uint)pid);
@@ -116,7 +193,12 @@ namespace JellyfishLauncher
                 var cls = new StringBuilder(64);
                 GetClassName(hwnd, cls, cls.Capacity);
                 if (!string.Equals(cls.ToString(), "Chrome_WidgetWin_1", StringComparison.Ordinal)) return true;
-                if (!IsZoomed(hwnd)) ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+                // Snap window onto the active target monitor before maximizing so stale multi-monitor bounds never stick.
+                if (targetW > 200 && targetH > 200)
+                {
+                    SetWindowPos(hwnd, IntPtr.Zero, targetX, targetY, targetW, targetH, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                ShowWindow(hwnd, SW_SHOWMAXIMIZED);
                 if (IsZoomed(hwnd)) zoomed = true;
                 return !zoomed;
             }, IntPtr.Zero);
@@ -177,6 +259,7 @@ namespace JellyfishLauncher
         [STAThread]
         private static int Main()
         {
+            EnablePerMonitorDpiAwareness();
             bool createdNew;
             bool ownsMutex = false;
             using (var mutex = new Mutex(true, "Local\\JellyfishTunerSingleInstance", out createdNew))
@@ -290,12 +373,16 @@ namespace JellyfishLauncher
                         // elevated/normal launch never hands its URL off to an old window.
                         KillEdgeProfileProcesses(profileDir);
                         Thread.Sleep(350);
+                        // Clear cached monitor bounds so switching displays/DPIs always fits the current active screen.
+                        RemoveJsonObjectProperty(Path.Combine(profileDir, "Default", "Preferences"), "window_placement");
+                        var targetScreen = Screen.FromPoint(Cursor.Position) ?? Screen.PrimaryScreen;
+                        var wa = targetScreen != null ? targetScreen.WorkingArea : new System.Drawing.Rectangle(0, 0, 1280, 720);
                         var uiPsi = new ProcessStartInfo
                         {
                             FileName = edgeExe,
                             Arguments = string.Format(
-                                "--app=\"{0}\" --user-data-dir=\"{1}\" --start-maximized --no-first-run --no-default-browser-check --disable-sync --disable-features=msEdgeAccountConsistency,msEdgeFirstRunExperience,msEdgeSSO,msEdgeSyncPromo,msEdgeIdentityFeature,msEdgeFRE,msEdgeEdgeBar",
-                                url, profileDir),
+                                "--app=\"{0}\" --user-data-dir=\"{1}\" --window-position={2},{3} --window-size={4},{5} --start-maximized --no-first-run --no-default-browser-check --disable-sync --disable-features=msEdgeAccountConsistency,msEdgeFirstRunExperience,msEdgeSSO,msEdgeSyncPromo,msEdgeIdentityFeature,msEdgeFRE,msEdgeEdgeBar",
+                                url, profileDir, wa.X, wa.Y, wa.Width, wa.Height),
                             UseShellExecute = false,
                         };
                         using (Process uiProc = Process.Start(uiPsi))
@@ -344,7 +431,7 @@ namespace JellyfishLauncher
                                         quietTicks = 0;
                                         if (!initialMaximized && DateTime.UtcNow < maxUntil)
                                         {
-                                            initialMaximized = TryMaximizeEdgeWindow(curPids);
+                                            initialMaximized = TryMaximizeEdgeWindow(curPids, wa.X, wa.Y, wa.Width, wa.Height);
                                         }
                                     }
                                     Thread.Sleep(200);

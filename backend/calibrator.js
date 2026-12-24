@@ -2872,14 +2872,22 @@ class TunerEngine extends EventEmitter {
     };
 
     const totalLegs = cycles * 2;
+    const sweepStartMs = Date.now();
     let lastProgEmit = 0;
-    const emitProg = (frac, force = false) => {
+    const emitProg = (frac, force = false, metric = null) => {
       const now = Date.now();
       if (!force && now - lastProgEmit < 200) return;
       lastProgEmit = now;
       const pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
       this.activeTask.progress = pct / 100;
-      this.emit("progress", { task: "pitch_gravity_sweep", index: pct, total: 100 });
+      this.emit("progress", {
+        task: "pitch_gravity_sweep",
+        index: pct,
+        total: 100,
+        phase: this.activeTask.phase,
+        elapsedMs: now - sweepStartMs,
+        metric,
+      });
     };
 
     const rampTo = async (target, spdDegS, { recordDir = null, out = null, legIndex = 0 } = {}) => {
@@ -2895,7 +2903,11 @@ class TunerEngine extends EventEmitter {
         const s = await readFastSample(false);
         if (recordDir && out) {
           out.push({ dir: recordDir, thetaDeg: s.thetaDeg, torqueNm: s.torqueNm, errDeg: s.errDeg, velRadS: s.velRadS });
-          emitProg((legIndex + frac) / totalLegs);
+          emitProg((legIndex + frac) / totalLegs, false, {
+            thetaDeg: Number.isFinite(s.thetaDeg) ? Number(s.thetaDeg.toFixed(1)) : null,
+            torqueNm: Number.isFinite(s.torqueNm) ? Number(s.torqueNm.toFixed(2)) : null,
+            frames: out.length,
+          });
         }
         if (frac >= 1) break;
       }
@@ -3205,14 +3217,22 @@ class TunerEngine extends EventEmitter {
     };
 
     const totalPasses = cycles * 2;
+    const sweepStartMs = Date.now();
     let lastProgEmit = 0;
-    const emitProg = (frac, force = false) => {
+    const emitProg = (frac, force = false, metric = null) => {
       const now = Date.now();
       if (!force && now - lastProgEmit < 200) return;
       lastProgEmit = now;
       const pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
       this.activeTask.progress = pct / 100;
-      this.emit("progress", { task: "chassis_tau_arm_sweep", index: pct, total: 100 });
+      this.emit("progress", {
+        task: "chassis_tau_arm_sweep",
+        index: pct,
+        total: 100,
+        phase: this.activeTask.phase,
+        elapsedMs: now - sweepStartMs,
+        metric,
+      });
     };
 
     const rampToZ = async (targetZ, spdMS, { recordDir = null, passIndex = 0, ignoreAbort = false } = {}) => {
@@ -3230,7 +3250,15 @@ class TunerEngine extends EventEmitter {
           const s = await readFastSample();
           if (recordDir) {
             streamSamples.push({ dir: recordDir, targetZ: cmdZ, ...s });
-            emitProg((passIndex + frac) / totalPasses);
+            const maxTau = Array.isArray(s.tau) ? Math.max(...s.tau.map((v) => Math.abs(v || 0))) : null;
+            const elapsedRec = recordElapsedMs + (Date.now() - t0);
+            const hz = elapsedRec > 200 ? Number(((streamSamples.length * 1000) / elapsedRec).toFixed(1)) : null;
+            emitProg((passIndex + frac) / totalPasses, false, {
+              targetZ: Number(cmdZ.toFixed(3)),
+              maxTorqueNm: Number.isFinite(maxTau) ? Number(maxTau.toFixed(2)) : null,
+              frames: streamSamples.length,
+              hz,
+            });
           }
         } else {
           await sleep(25);

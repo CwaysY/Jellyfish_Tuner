@@ -15,21 +15,142 @@
     <div class="bmw-laser-sweep"></div>
     <div class="bmw-m-horizon"></div>
   </div>
+  <!-- Underwater Ocean Jellyfish Connection Effect (Youth / Lite Edition) -->
+  <div id="oceanConnectStage" class="ocean-connect-stage" aria-hidden="true">
+    <div class="ocean-depth-wash"></div>
+    <div class="ocean-caustics"></div>
+    <div class="ocean-sunrays"></div>
+    <div class="ocean-kelp-bed">
+      <svg viewBox="0 0 1200 180" preserveAspectRatio="none">
+        <path class="kelp k1" d="M70,180 C55,140 92,110 66,65 C54,42 78,24 68,5" />
+        <path class="kelp k2" d="M115,180 C138,142 98,108 124,70 C138,48 112,30 122,12" />
+        <path class="kelp k3" d="M210,180 C192,135 232,102 204,58 C190,34 218,16 208,0" />
+        <path class="kelp k4" d="M980,180 C1002,138 960,104 988,62 C1002,38 976,20 986,2" />
+        <path class="kelp k5" d="M1070,180 C1050,142 1090,112 1064,68 C1052,44 1078,26 1068,8" />
+        <path class="kelp k6" d="M1132,180 C1154,144 1114,108 1142,74 C1156,52 1128,36 1138,18" />
+      </svg>
+    </div>
+    <div class="ocean-bubbles">
+      <span class="ocean-bubble" style="--x:8%;--sz:12px;--dur:2.4s;--delay:0.05s;--drift:18px"></span>
+      <span class="ocean-bubble" style="--x:16%;--sz:20px;--dur:2.7s;--delay:0.12s;--drift:-16px"></span>
+      <span class="ocean-bubble" style="--x:24%;--sz:9px;--dur:2.1s;--delay:0.2s;--drift:14px"></span>
+      <span class="ocean-bubble" style="--x:33%;--sz:16px;--dur:2.5s;--delay:0.08s;--drift:-22px"></span>
+      <span class="ocean-bubble" style="--x:41%;--sz:10px;--dur:2.2s;--delay:0.28s;--drift:20px"></span>
+      <span class="ocean-bubble" style="--x:48%;--sz:22px;--dur:2.8s;--delay:0.02s;--drift:-12px"></span>
+      <span class="ocean-bubble" style="--x:54%;--sz:11px;--dur:2.3s;--delay:0.18s;--drift:16px"></span>
+      <span class="ocean-bubble" style="--x:61%;--sz:18px;--dur:2.6s;--delay:0.1s;--drift:-18px"></span>
+      <span class="ocean-bubble" style="--x:69%;--sz:13px;--dur:2.35s;--delay:0.24s;--drift:22px"></span>
+      <span class="ocean-bubble" style="--x:77%;--sz:24px;--dur:2.9s;--delay:0.04s;--drift:-15px"></span>
+      <span class="ocean-bubble" style="--x:85%;--sz:10px;--dur:2.15s;--delay:0.16s;--drift:12px"></span>
+      <span class="ocean-bubble" style="--x:92%;--sz:17px;--dur:2.65s;--delay:0.06s;--drift:-20px"></span>
+    </div>
+    <div class="ocean-sparks">
+      <span style="--x:19%;--y:62%;--d:0.05s"></span>
+      <span style="--x:31%;--y:38%;--d:0.22s"></span>
+      <span style="--x:44%;--y:74%;--d:0.14s"></span>
+      <span style="--x:58%;--y:29%;--d:0.3s"></span>
+      <span style="--x:66%;--y:68%;--d:0.18s"></span>
+      <span style="--x:79%;--y:42%;--d:0.09s"></span>
+      <span style="--x:88%;--y:58%;--d:0.26s"></span>
+      <span style="--x:12%;--y:33%;--d:0.16s"></span>
+    </div>
+    <!-- Companion mini jellyfish left -->
+    <div class="ocean-jelly-mini m-left">
+      <svg viewBox="0 0 80 110" width="68" height="94">
+        <defs><radialGradient id="ojMiniL" cx="42%" cy="32%" r="68%"><stop offset="0%" stop-color="#f5d0fe"/><stop offset="55%" stop-color="#c084fc"/><stop offset="100%" stop-color="#67e8f9" stop-opacity="0.72"/></radialGradient></defs>
+        <g class="oj-tentacle t1"><path d="M24,48 C17,64 31,74 23,90 C19,98 24,104 26,108" fill="none" stroke="#e9d5ff" stroke-width="3.6" stroke-linecap="round"/></g>
+        <g class="oj-tentacle t2"><path d="M38,50 C45,66 32,78 40,94 C44,101 38,106 37,109" fill="none" stroke="#c4b5fd" stroke-width="3.4" stroke-linecap="round"/></g>
+        <g class="oj-tentacle t3"><path d="M54,48 C61,63 48,74 56,89 C59,96 54,102 52,106" fill="none" stroke="#a5f3fc" stroke-width="3.4" stroke-linecap="round"/></g>
+        <path class="oj-bell" d="M14,44 C12,20 26,10 40,10 C54,10 68,20 66,44 C66,50 14,50 14,44 Z" fill="url(#ojMiniL)" stroke="#f5f3ff" stroke-width="2.2"/>
+        <circle cx="33" cy="34" r="2.6" fill="#2e1065"/><circle cx="47" cy="34" r="2.6" fill="#2e1065"/>
+        <path d="M36,39 Q40,43 44,39" fill="none" stroke="#2e1065" stroke-width="2.1" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <!-- Hero smiling swimming jellyfish center -->
+    <div class="ocean-jelly-hero">
+      <svg viewBox="0 0 180 230" width="210" height="268">
+        <defs>
+          <radialGradient id="ojHeroBell" cx="42%" cy="30%" r="68%">
+            <stop offset="0%" stop-color="#fae8ff"/>
+            <stop offset="48%" stop-color="#d896f2"/>
+            <stop offset="86%" stop-color="#a855f7"/>
+            <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.88"/>
+          </radialGradient>
+          <linearGradient id="ojHeroRim" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#e8b8fa"/>
+            <stop offset="100%" stop-color="#7dd3fc"/>
+          </linearGradient>
+        </defs>
+        <g class="oj-tentacles-wrap">
+          <g class="oj-tentacle t1">
+            <path d="M44,96 C30,126 56,148 40,178 C30,196 42,210 46,220" fill="none" stroke="rgba(255,255,255,0.7)" stroke-width="11" stroke-linecap="round"/>
+            <path d="M44,96 C30,126 56,148 40,178 C30,196 42,210 46,220" fill="none" stroke="#d8b4fe" stroke-width="6.5" stroke-linecap="round"/>
+          </g>
+          <g class="oj-tentacle t2">
+            <path d="M68,100 C82,130 56,154 74,186 C82,202 68,216 65,226" fill="none" stroke="rgba(255,255,255,0.7)" stroke-width="11" stroke-linecap="round"/>
+            <path d="M68,100 C82,130 56,154 74,186 C82,202 68,216 65,226" fill="none" stroke="#f0abfc" stroke-width="6.5" stroke-linecap="round"/>
+          </g>
+          <g class="oj-tentacle t3">
+            <path d="M92,102 C78,134 104,158 88,188 C80,204 92,218 95,228" fill="none" stroke="rgba(255,255,255,0.72)" stroke-width="11" stroke-linecap="round"/>
+            <path d="M92,102 C78,134 104,158 88,188 C80,204 92,218 95,228" fill="none" stroke="#7dd3fc" stroke-width="6.5" stroke-linecap="round"/>
+          </g>
+          <g class="oj-tentacle t4">
+            <path d="M116,100 C130,128 104,154 122,184 C130,198 118,212 114,222" fill="none" stroke="rgba(255,255,255,0.7)" stroke-width="11" stroke-linecap="round"/>
+            <path d="M116,100 C130,128 104,154 122,184 C130,198 118,212 114,222" fill="none" stroke="#c084fc" stroke-width="6.5" stroke-linecap="round"/>
+          </g>
+          <g class="oj-tentacle t5">
+            <path d="M138,94 C152,122 128,144 144,174 C152,189 140,202 136,212" fill="none" stroke="rgba(255,255,255,0.68)" stroke-width="10" stroke-linecap="round"/>
+            <path d="M138,94 C152,122 128,144 144,174 C152,189 140,202 136,212" fill="none" stroke="#a5f3fc" stroke-width="6" stroke-linecap="round"/>
+          </g>
+        </g>
+        <g class="oj-bell">
+          <path d="M28,84 C22,38 56,14 91,14 C126,14 158,40 152,84 C152,96 28,96 28,84 Z" fill="url(#ojHeroBell)" stroke="#fdf4ff" stroke-width="5.5"/>
+          <path d="M40,68 L47,57 L43,50 L55,39 L53,32 L68,24" fill="none" stroke="#e0f2fe" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
+          <g fill="#7f3f64" opacity="0.92">
+            <ellipse cx="110" cy="34" rx="12" ry="7.5" transform="rotate(14 110 34)"/>
+            <ellipse cx="83" cy="40" rx="7" ry="4.6" transform="rotate(-10 83 40)"/>
+            <ellipse cx="129" cy="52" rx="9" ry="5.8" transform="rotate(-18 129 52)"/>
+            <ellipse cx="53" cy="50" rx="6" ry="4" transform="rotate(-12 53 50)"/>
+          </g>
+          <path d="M26,84 C20,90 22,102 36,102 C52,105 70,105 90,104 C112,105 130,105 144,101 C158,100 160,89 152,84 C134,91 48,92 26,84 Z" fill="url(#ojHeroRim)" stroke="#fdf4ff" stroke-width="3.6"/>
+          <ellipse cx="64" cy="76" rx="9" ry="5" fill="#ff92c2" opacity="0.72"/>
+          <ellipse cx="116" cy="76" rx="9" ry="5" fill="#ff92c2" opacity="0.72"/>
+          <ellipse cx="73" cy="66" rx="6.2" ry="7.8" fill="#2a1233"/>
+          <ellipse cx="107" cy="66" rx="6.2" ry="7.8" fill="#2a1233"/>
+          <circle cx="71" cy="63" r="2.6" fill="#fff"/>
+          <circle cx="105" cy="63" r="2.6" fill="#fff"/>
+          <path d="M79,76 Q90,87 101,76" fill="none" stroke="#2a1233" stroke-width="5.2" stroke-linecap="round"/>
+        </g>
+      </svg>
+    </div>
+    <!-- Companion mini jellyfish right -->
+    <div class="ocean-jelly-mini m-right">
+      <svg viewBox="0 0 80 110" width="58" height="80">
+        <defs><radialGradient id="ojMiniR" cx="42%" cy="32%" r="68%"><stop offset="0%" stop-color="#e0f2fe"/><stop offset="52%" stop-color="#d896f2"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0.78"/></radialGradient></defs>
+        <g class="oj-tentacle t2"><path d="M24,48 C17,64 31,74 23,90 C19,98 24,104 26,108" fill="none" stroke="#a5f3fc" stroke-width="3.5" stroke-linecap="round"/></g>
+        <g class="oj-tentacle t4"><path d="M40,50 C47,66 34,78 42,94 C46,101 40,106 39,109" fill="none" stroke="#f0abfc" stroke-width="3.4" stroke-linecap="round"/></g>
+        <g class="oj-tentacle t1"><path d="M56,48 C63,63 50,74 58,89 C61,96 56,102 54,106" fill="none" stroke="#e9d5ff" stroke-width="3.4" stroke-linecap="round"/></g>
+        <path class="oj-bell" d="M14,44 C12,20 26,10 40,10 C54,10 68,20 66,44 C66,50 14,50 14,44 Z" fill="url(#ojMiniR)" stroke="#f5f3ff" stroke-width="2.2"/>
+        <circle cx="33" cy="34" r="2.6" fill="#2e1065"/><circle cx="47" cy="34" r="2.6" fill="#2e1065"/>
+        <path d="M36,39 Q40,43 44,39" fill="none" stroke="#2e1065" stroke-width="2.1" stroke-linecap="round"/>
+      </svg>
+    </div>
+  </div>
   <div id="app" class="app-shell">
     <!-- Top Armoury Command Bar -->
     <header class="topbar">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
-          <svg viewBox="0 0 64 64" width="34" height="34">
+          <svg viewBox="0 0 64 64" width="36" height="36">
             <defs>
-              <radialGradient id="brandJellyBell" cx="42%" cy="34%" r="64%">
-                <stop offset="0%" stop-color="#E5B8F5"/>
-                <stop offset="58%" stop-color="#CC8FE2"/>
-                <stop offset="100%" stop-color="#AE6BC8"/>
+              <radialGradient id="brandJellyBell" cx="42%" cy="32%" r="66%">
+                <stop offset="0%" stop-color="#F2CAFF"/>
+                <stop offset="56%" stop-color="#D491EB"/>
+                <stop offset="100%" stop-color="#AD62CA"/>
               </radialGradient>
               <linearGradient id="brandJellyRim" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#D79EEB"/>
-                <stop offset="100%" stop-color="#BA78D5"/>
+                <stop offset="0%" stop-color="#DDA2F0"/>
+                <stop offset="100%" stop-color="#B972D4"/>
               </linearGradient>
             </defs>
             <g fill="none" stroke="#FAF3FF" stroke-linecap="round" stroke-linejoin="round">
@@ -37,7 +158,7 @@
               <path d="M 26.2 34 C 28.4 40.5 24.0 46.5 26.8 52.5 C 28.2 55.8 25.4 58.5 24.4 61.2" stroke-width="5.6"/>
               <path d="M 37.5 34 C 35.4 40 39.6 46 37.2 51.5 C 35.8 54.8 37.0 56.5 38.2 58.0" stroke-width="5.6"/>
               <path d="M 46.8 33 C 49.0 38.5 45.2 44 47.6 49.0 C 48.6 51.5 46.8 53.2 46.0 54.6" stroke-width="5.6"/>
-              <path d="M 11.5 29 C 9.8 14.5 20.5 6.0 32.8 6.2 C 45.2 6.4 53.6 15.5 52.0 29 C 52.0 31.8 11.5 31.8 11.5 29 Z" stroke-width="3.8"/>
+              <path d="M 11.5 29 C 9.8 14.0 20.5 5.6 32.8 5.8 C 45.2 6.0 53.6 15.0 52.0 29 C 52.0 31.8 11.5 31.8 11.5 29 Z" stroke-width="3.8"/>
               <path d="M 11.2 29.5 C 9.2 30.8 9.5 34.4 13.8 34.5 C 18.0 35.4 24.2 35.5 31.8 35.2 C 39.4 35.5 45.6 35.4 50.2 34.4 C 54.4 34.2 54.8 30.8 52.4 29.3 C 46.5 31.4 18.0 31.5 11.2 29.5 Z" stroke-width="3.6"/>
             </g>
             <g fill="none" stroke="#C88BDF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
@@ -46,28 +167,36 @@
               <path d="M 37.5 34 C 35.4 40 39.6 46 37.2 51.5 C 35.8 54.8 37.0 56.5 38.2 58.0"/>
               <path d="M 46.8 33 C 49.0 38.5 45.2 44 47.6 49.0 C 48.6 51.5 46.8 53.2 46.0 54.6"/>
             </g>
-            <path d="M 11.5 29 C 9.8 14.5 20.5 6.0 32.8 6.2 C 45.2 6.4 53.6 15.5 52.0 29 C 52.0 31.8 11.5 31.8 11.5 29 Z" fill="url(#brandJellyBell)"/>
-            <path d="M 15.0 25.2 L 17.6 21.8 L 16.4 19.6 L 20.4 16.0 L 19.8 13.8 L 24.8 10.6" fill="none" stroke="#DCEBFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+            <path d="M 11.5 29 C 9.8 14.0 20.5 5.6 32.8 5.8 C 45.2 6.0 53.6 15.0 52.0 29 C 52.0 31.8 11.5 31.8 11.5 29 Z" fill="url(#brandJellyBell)"/>
+            <path d="M 15.2 22.8 L 17.4 19.4 L 16.2 17.2 L 20.0 13.8 L 19.5 11.8 L 24.2 9.0" fill="none" stroke="#E0F2FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
             <g fill="#7F3F64">
-              <ellipse cx="38.2" cy="14.2" rx="4.6" ry="3.0" transform="rotate(14 38.2 14.2)"/>
-              <ellipse cx="29.4" cy="17.2" rx="2.7" ry="1.8" transform="rotate(-10 29.4 17.2)"/>
-              <ellipse cx="23.2" cy="22.8" rx="4.0" ry="2.5" transform="rotate(-12 23.2 22.8)"/>
-              <ellipse cx="42.8" cy="22.4" rx="4.2" ry="2.8" transform="rotate(-16 42.8 22.4)"/>
-              <ellipse cx="32.4" cy="25.0" rx="2.9" ry="2.0" transform="rotate(8 32.4 25.0)"/>
-              <ellipse cx="16.4" cy="27.2" rx="1.6" ry="1.2" transform="rotate(-15 16.4 27.2)"/>
+              <ellipse cx="38.6" cy="12.2" rx="4.2" ry="2.7" transform="rotate(14 38.6 12.2)"/>
+              <ellipse cx="29.4" cy="14.2" rx="2.5" ry="1.7" transform="rotate(-10 29.4 14.2)"/>
+              <ellipse cx="44.8" cy="18.2" rx="3.3" ry="2.2" transform="rotate(-18 44.8 18.2)"/>
+              <ellipse cx="19.8" cy="17.8" rx="2.2" ry="1.5" transform="rotate(-12 19.8 17.8)"/>
             </g>
             <path d="M 11.2 29.5 C 9.2 30.8 9.5 34.4 13.8 34.5 C 18.0 35.4 24.2 35.5 31.8 35.2 C 39.4 35.5 45.6 35.4 50.2 34.4 C 54.4 34.2 54.8 30.8 52.4 29.3 C 46.5 31.4 18.0 31.5 11.2 29.5 Z" fill="url(#brandJellyRim)" stroke="#9A5AB4" stroke-width="0.9"/>
             <path d="M 16.5 32.5 Q 21.5 33.4 26.5 32.5 M 33.0 32.7 Q 38.0 33.4 43.0 32.5" fill="none" stroke="#F4E2FF" stroke-width="1.3" stroke-linecap="round" opacity="0.82"/>
+            <g>
+              <ellipse cx="22.8" cy="26.2" rx="3.2" ry="1.8" fill="#FF92C2" opacity="0.72"/>
+              <ellipse cx="41.2" cy="26.2" rx="3.2" ry="1.8" fill="#FF92C2" opacity="0.72"/>
+              <ellipse cx="26.0" cy="23.0" rx="2.25" ry="2.75" fill="#2A1233"/>
+              <ellipse cx="38.0" cy="23.0" rx="2.25" ry="2.75" fill="#2A1233"/>
+              <circle cx="25.2" cy="21.9" r="0.95" fill="#FFFFFF"/>
+              <circle cx="37.2" cy="21.9" r="0.95" fill="#FFFFFF"/>
+              <path d="M 28.0 26.2 Q 32.0 30.1 36.0 26.2" fill="none" stroke="#2A1233" stroke-width="2.0" stroke-linecap="round"/>
+            </g>
           </svg>
         </div>
         <div class="brand-text">
           <div class="brand-title">JELLYFISH TUNER</div>
-          <div class="brand-sub">SUSPENSION &amp; GIMBAL CALIBRATION SUITE</div>
+          <div class="brand-sub" id="brandSubDefault">SUSPENSION &amp; GIMBAL CALIBRATION SUITE</div>
+          <div class="brand-mode-badge" id="brandModeBadge" data-i18n="mode.badge_youth">青春版 · 精简监视</div>
         </div>
       </div>
 
       <div class="top-controls">
-        <div class="control-group">
+        <div class="control-group" id="selCarControl">
           <label data-i18n="top.car">车型</label>
           <select id="selCar" class="rog-select">
             <option value="SENTRY" data-i18n="top.car.sentry">哨兵 SENTRY</option>
@@ -93,6 +222,10 @@
       </div>
 
       <div class="top-status">
+        <div class="seg-switch mode-switch" id="uiModeSwitch" data-i18n-title="mode.switch_title" title="一键切换青春版（仅电机与通信）与完整版（全部调试功能）">
+          <button type="button" class="seg-btn" data-ui-mode-opt="youth" data-i18n="mode.youth">青春版</button>
+          <button type="button" class="seg-btn active" data-ui-mode-opt="full" data-i18n="mode.full">完整版</button>
+        </div>
         <span id="badgeSwd" class="pill pill-off" data-i18n="top.swd_off">SWD 未连</span>
         <span id="badgeIdentity" class="pill pill-warn" data-i18n="top.elf_unverified" data-i18n-title="top.elf_title" title="ELF 与板载固件签名核验">ELF 未校验</span>
         <span id="badgeMode" class="pill pill-dim">MODE: --</span>
@@ -109,44 +242,73 @@
     <!-- Main Split Layout -->
     <div class="workspace-body">
       <!-- Left Navigation Rail -->
-      <aside class="sidebar">
+      <aside class="sidebar" id="appSidebar">
+        <div class="sidebar-head">
+          <button type="button" id="btnToggleSidebar" class="sidebar-toggle-btn" title="折叠侧栏 (Ctrl+B)" aria-label="Toggle Sidebar">«</button>
+        </div>
         <div class="nav-group-label" data-i18n="nav.grp.device">DEVICE &amp; FIRMWARE</div>
-        <button class="nav-item active" data-tab="dashboard">
-          <span class="nav-icon">◈</span><span data-i18n="nav.tab.dashboard">设备总览与烧录</span>
+        <button class="nav-item active" data-tab="dashboard" data-i18n-title="nav.tab.dashboard">
+          <span class="nav-icon">◈</span><span class="nav-text" data-i18n="nav.tab.dashboard">设备总览与烧录</span>
         </button>
         <div class="nav-group-label" data-i18n="nav.grp.calib">CALIBRATION PIPELINE</div>
-        <button class="nav-item" data-tab="zero">
-          <span class="nav-icon">⌖</span><span data-i18n="nav.tab.zero">几何与零位/限位</span>
+        <button class="nav-item" data-tab="zero" data-i18n-title="nav.tab.zero">
+          <span class="nav-icon">⌖</span><span class="nav-text" data-i18n="nav.tab.zero">几何与零位/限位</span>
         </button>
-        <button class="nav-item" data-tab="calib">
-          <span class="nav-icon">∿</span><span data-i18n="nav.tab.calib">重力 / 腿长自动标定</span>
+        <button class="nav-item" data-tab="calib" data-i18n-title="nav.tab.calib">
+          <span class="nav-icon">∿</span><span class="nav-text" data-i18n="nav.tab.calib">重力 / 腿长自动标定</span>
         </button>
         <div class="nav-group-label" data-i18n="nav.grp.realtime">REALTIME TUNING</div>
-        <button class="nav-item" data-tab="tuner">
-          <span class="nav-icon">⚙</span><span data-i18n="nav.tab.tuner">实时调参与示波器</span>
+        <button class="nav-item" data-tab="tuner" data-i18n-title="nav.tab.tuner">
+          <span class="nav-icon">⚙</span><span class="nav-text" data-i18n="nav.tab.tuner">实时调参与示波器</span>
         </button>
-        <button class="nav-item" data-tab="serial">
-          <span class="nav-icon">⇄</span><span data-i18n="nav.tab.serial">串口 / DM-IMU 工具</span>
+        <button class="nav-item" data-tab="serial" data-i18n-title="nav.tab.serial">
+          <span class="nav-icon">⇄</span><span class="nav-text" data-i18n="nav.tab.serial">串口 / DM-IMU 工具</span>
         </button>
         <div class="nav-group-label" data-i18n="nav.grp.repo">REPOSITORY &amp; GIT</div>
-        <button class="nav-item" data-tab="git">
-          <span class="nav-icon">⎇</span><span data-i18n="nav.tab.git">GitHub / 源码管理</span>
+        <button class="nav-item" data-tab="git" data-i18n-title="nav.tab.git">
+          <span class="nav-icon">⎇</span><span class="nav-text" data-i18n="nav.tab.git">GitHub / 源码管理</span>
         </button>
 
-        <div class="sidebar-footer">
-          <div class="sys-stat-row"><span data-i18n="side.task">任务状态</span><strong id="sideTaskState" data-i18n="side.idle">空闲</strong></div>
-          <div class="progress-rail"><div id="sideProgressBar" class="progress-fill"></div></div>
-          <div class="sys-stat-row"><span data-i18n="side.elf">ELF 标签</span><strong id="sideElfTag">--</strong></div>
-          <div class="sys-stat-row"><span data-i18n="side.mcu">MCU 标签</span><strong id="sideMcuTag">--</strong></div>
-          <div class="sys-stat-row"><span>GitHub</span><strong id="sideGitUser">--</strong></div>
-          <div class="sys-stat-row"><span data-i18n="side.host_ver">上位机版本</span><strong id="sideHostUpdate">--</strong></div>
+        <div class="sidebar-footer" id="sideTaskWidget">
+          <div class="side-expanded-info">
+            <div class="sys-stat-row"><span data-i18n="side.task">任务状态</span><strong id="sideTaskState" data-i18n="side.idle">空闲</strong></div>
+            <div class="progress-rail"><div id="sideProgressBar" class="progress-fill"></div></div>
+            <div class="sys-stat-row"><span data-i18n="side.elf">ELF 标签</span><strong id="sideElfTag">--</strong></div>
+            <div class="sys-stat-row"><span data-i18n="side.mcu">MCU 标签</span><strong id="sideMcuTag">--</strong></div>
+            <div class="sys-stat-row"><span>GitHub</span><strong id="sideGitUser">--</strong></div>
+            <div class="sys-stat-row"><span data-i18n="side.host_ver">上位机版本</span><strong id="sideHostUpdate">--</strong></div>
+          </div>
+          <button type="button" id="btnSideMiniRing" class="side-mini-ring" data-i18n-title="side.restore_hud" title="点击展开任务进度详情">
+            <svg viewBox="0 0 36 36" width="30" height="30">
+              <circle class="mini-ring-bg" cx="18" cy="18" r="14"></circle>
+              <circle id="sideMiniRingFill" class="mini-ring-fill" cx="18" cy="18" r="14"></circle>
+            </svg>
+            <span id="sideMiniRingDot" class="mini-ring-dot"></span>
+          </button>
         </div>
       </aside>
 
       <!-- Main Viewport -->
-      <main class="main-panel">
+      <main class="main-panel" id="mainPanel">
         <!-- Global Alert Banner for Mismatch / Warnings -->
         <div id="globalBanner" class="banner hidden"></div>
+
+        <!-- YOUTH / LITE EDITION VIEW (Motors & Communication Only) -->
+        <section id="youthDashboard" class="youth-dashboard" aria-label="Youth Lite Monitor">
+          <div class="youth-section-head">
+            <div>
+              <h2 data-i18n="youth.comm_title">通信状态总览</h2>
+              <p data-i18n="youth.comm_sub">实时监测 SWD、CAN 总线、双板链路与外置设备连通性</p>
+            </div>
+            <span id="youthBoardBadge" class="pill pill-dim">CHASSIS</span>
+          </div>
+          <div id="youthCommGrid" class="youth-comm-grid"></div>
+          <div id="youthMotorsBody" class="youth-motors-sections"></div>
+          <div class="youth-footer-bar">
+            <span data-i18n="youth.footer_left">青春版 · 仅显示电机与通信状态｜切换右上角「完整版」可使用烧录、标定、示波器与 Git</span>
+            <span data-i18n="youth.footer_right">视图自动跟随连接板卡 (CHASSIS / GIMBAL)</span>
+          </div>
+        </section>
 
         <!-- TAB 1: DASHBOARD -->
         <section id="tab-dashboard" class="tab-pane active">
@@ -684,6 +846,29 @@
   <!-- Floating Top-Right Toast Notifications -->
   <div id="toastStack" class="toast-stack"></div>
 
+  <!-- Centered Task Progress Focus HUD (decoupled from .workspace-body blur for smooth 60 FPS) -->
+  <div id="taskFocusOverlay" class="task-focus-overlay hidden" role="dialog" aria-live="polite">
+    <div class="task-focus-scrim"></div>
+    <div id="taskFocusCard" class="task-focus-card">
+      <div class="task-hud-top">
+        <span class="task-hud-badge"><span class="task-hud-dot"></span><span id="taskHudBadgeText" data-i18n="hud.calibrating">自动任务执行中</span></span>
+        <span id="taskHudTimer" class="task-hud-timer">00:00</span>
+      </div>
+      <div class="task-hud-title" id="taskHudTitle">--</div>
+      <div class="task-hud-phase" id="taskHudPhase">--</div>
+      <div class="task-hud-progress-row">
+        <div class="task-hud-rail"><div id="taskHudBar" class="task-hud-fill"></div></div>
+        <div id="taskHudPct" class="task-hud-pct">0%</div>
+      </div>
+      <div id="taskHudSubPct" class="task-hud-subpct"></div>
+      <div id="taskHudMetrics" class="task-hud-metrics"></div>
+      <div class="task-hud-actions">
+        <button type="button" id="btnTaskHudMinimize" class="btn btn-ghost" data-i18n="hud.minimize">后台最小化</button>
+        <button type="button" id="btnTaskHudAbort" class="btn btn-red" data-i18n="hud.abort">■ 中止当前标定</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Diff Modal -->
   <div id="diffModal" class="modal hidden">
     <div class="chamfer-card modal-box">
@@ -711,6 +896,19 @@
         <div class="settings-group">
           <div class="settings-group-head">
             <div>
+              <div class="settings-group-title" data-i18n="set.mode_lbl">界面模式 / UI Mode</div>
+              <div class="settings-group-desc" data-i18n="set.mode_desc">机械速查推荐「青春版」（仅电机与通信）；研发调试推荐「完整版」</div>
+            </div>
+            <div class="seg-switch" id="settingsModeSwitch">
+              <button type="button" class="seg-btn" data-ui-mode-opt="youth" data-i18n="mode.youth">青春版</button>
+              <button type="button" class="seg-btn active" data-ui-mode-opt="full" data-i18n="mode.full">完整版</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="settings-group-head">
+            <div>
               <div class="settings-group-title" data-i18n="set.lang_lbl">界面语言 / Language</div>
               <div class="settings-group-desc" data-i18n="set.lang_desc">即时切换全界面中英文显示，不影响当前连接与调试数据</div>
             </div>
@@ -732,6 +930,7 @@
           <div class="font-size-bar">
             <input id="rngFontSize" type="range" min="12" max="20" step="1" value="14" />
             <div class="btn-row">
+              <button type="button" class="btn btn-sm btn-ghost" id="btnFontAuto" data-i18n="set.size_auto">自动适配屏幕</button>
               <button type="button" class="btn btn-sm btn-ghost" data-font-preset="12" data-i18n="set.size_compact">紧凑 12px</button>
               <button type="button" class="btn btn-sm btn-ghost" data-font-preset="14" data-i18n="set.size_default">标准 14px</button>
               <button type="button" class="btn btn-sm btn-ghost" data-font-preset="16" data-i18n="set.size_large">放大 16px</button>
