@@ -41,7 +41,7 @@ const state = {
   commAutoTestedSeq: 0,
   prevGimbalMotorsSig: null,
   canvasMonoFont: '"Cascadia Mono", "Consolas", "Noto Sans SC", "Microsoft YaHei", monospace',
-  fontSizePx: 14,
+  fontSizePx: 17,
   fontScale: 1,
   graphRowHeight: 28,
   detectedFonts: null,
@@ -57,6 +57,7 @@ const FONT_STORAGE_KEY = "jft_ui_font";
 const FONT_SIZE_KEY = "jft_font_size_px";
 const FONT_AUTO_KEY = "jft_font_auto";
 const FONT_MIN_PX = 12;
+const FONT_DEFAULT_PX = 17;
 const FONT_MAX_PX = 28;
 const UI_MODE_KEY = "jft_ui_mode";
 const SIDEBAR_COLLAPSED_KEY = "jft_sidebar_collapsed";
@@ -93,9 +94,9 @@ function getCanvasMonoFont(sizePx = 12) {
 }
 
 function applyFontSizePx(rawPx, { save = true, redraw = true } = {}) {
-  const px = Math.max(FONT_MIN_PX, Math.min(FONT_MAX_PX, Math.round(Number(rawPx) || 14)));
+  const px = Math.max(FONT_MIN_PX, Math.min(FONT_MAX_PX, Math.round(Number(rawPx) || FONT_DEFAULT_PX)));
   state.fontSizePx = px;
-  state.fontScale = px / 14;
+  state.fontScale = px / FONT_DEFAULT_PX;
   state.graphRowHeight = Math.max(28, Math.round(28 * state.fontScale));
   document.documentElement.style.setProperty("--ui-base-size", `${px}px`);
   document.documentElement.style.setProperty("--graph-row-h", `${state.graphRowHeight}px`);
@@ -227,7 +228,7 @@ function initSystemFonts() {
   }
   applyUiFontPreference(saved, detected);
 
-  let savedPx = 14;
+  let savedPx = FONT_DEFAULT_PX;
   try {
     const raw = Number(localStorage.getItem(FONT_SIZE_KEY));
     if (Number.isFinite(raw) && raw >= FONT_MIN_PX && raw <= FONT_MAX_PX) savedPx = raw;
@@ -235,25 +236,20 @@ function initSystemFonts() {
   applyFontSizePx(savedPx, { save: false, redraw: false });
 }
 
-function computeAutoFontSizePx(mode = state.uiMode) {
+function computeAutoFontSizePx() {
   const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
   const vh = window.innerHeight || document.documentElement.clientHeight || 720;
-  let base = 14;
-  if (vw <= 1080 || vh <= 640) base = 12;
-  else if (vw <= 1360 || vh <= 760) base = 13;
-  else if (vw <= 1980) base = 14;
-  else if (vw <= 2700) base = 15;
-  else base = 16;
-  // Youth / Lite mode uses a larger default font so mechanical teammates can read motor/comm cards from a distance.
-  if (mode === "youth") {
-    return Math.max(15, Math.min(22, base + 3));
-  }
-  return base;
+  // Unified Standard baseline (17px on 1080p/1440px, matching Youth Edition's readable default) for BOTH Full & Youth modes.
+  if (vw <= 1080 || vh <= 640) return 15;
+  if (vw <= 1360 || vh <= 760) return 16;
+  if (vw <= 1980) return FONT_DEFAULT_PX;
+  if (vw <= 2700) return 18;
+  return 19;
 }
 
 function applyAutoFontSizeIfEnabled({ redraw = true } = {}) {
   if (!state.autoFontSize) return;
-  const autoPx = computeAutoFontSizePx(state.uiMode);
+  const autoPx = computeAutoFontSizePx();
   if (autoPx !== state.fontSizePx || redraw) {
     applyFontSizePx(autoPx, { save: false, redraw });
   }

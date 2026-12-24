@@ -1394,12 +1394,13 @@ async function main() {
   assert(i18nV12.includes('"mode.youth"') && i18nV12.includes('"hud.calibrating"') && i18nV12.includes('"youth.comm_title"'), "i18n.js must include new bilingual keys");
   assert(launcherCs.includes("SetProcessDpiAwarenessContext") && launcherCs.includes("window_placement") && launcherCs.includes("WorkingArea"), "launcher.cs must enable PerMonitorV2 DPI & clean stale monitor bounds");
   assert(idxV12.includes('id="rngFontSize" type="range" min="12" max="28"'), "index.html font size slider must support up to 28px");
-  assert(appV12.includes("FONT_MAX_PX = 28") && appV12.includes('if (mode === "youth")'), "app.js must cap font size at 28px and enlarge Youth default");
+  assert(appV12.includes("FONT_MAX_PX = 28") && appV12.includes("FONT_DEFAULT_PX = 17"), "app.js must cap font size at 28px and use unified 17px standard default");
+  assert(idxV12.includes('data-font-preset="17" data-i18n="set.size_default"'), "index.html must mark 17px as the Standard font preset");
   assert(cssV12.includes(".banner.ok") && cssV12.includes("border-collapse: separate"), "styles.css must style .banner.ok and separate table borders for sticky header alignment");
   assert(idxV12.includes("toolchain-table-box"), "index.html toolchain modal must use toolchain-table-box class");
   assert(idxV12.includes('id="brandJellyLogo"') && cssV12.includes("@keyframes brandJellyWiggle") && appV12.includes("brandJellyWiggleTimer"), "brand jellyfish double-click wiggle animation must be wired");
   assert(idxV12.includes('id="winControls"') && idxV12.includes('id="btnTopSidebarToggle"') && appV12.includes("initFramelessWindowControls"), "unified Antigravity-style topbar & frameless controls must exist");
-  assert(fs.existsSync(path.join(ROOT, "MINIMAL_SYSTEM_GUIDE.md")), "MINIMAL_SYSTEM_GUIDE.md must exist at repo root");
+  assert(fs.existsSync(path.join(ROOT, "plans/MINIMAL_SYSTEM_GUIDE.md")), "plans/MINIMAL_SYSTEM_GUIDE.md must exist");
   const calSrc = fs.readFileSync(path.join(ROOT, "backend/calibrator.js"), "utf8");
   assert(calSrc.includes("elapsedMs: now - sweepStartMs") && calSrc.includes("targetZ: Number(cmdZ.toFixed(3))"), "calibrator.js progress events must include elapsedMs & live telemetry metric");
   console.log("  OK smiling icon assets, dual-mode Youth/Full UI, collapsible sidebar, Task Focus HUD, ocean effect & DPI launcher checks");

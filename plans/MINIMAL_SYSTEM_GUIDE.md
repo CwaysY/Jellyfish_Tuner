@@ -1,7 +1,7 @@
 # Jellyfish Core 最小系统说明（关于 `robot.profile.json`）
 
 > **重要说明**：目前仓库中 **还没有 `robot.profile.json` 这个文件**。  
-> 它是 [docs/minimal_system_feasibility.md](docs/minimal_system_feasibility.md) 中**规划的 Phase 2 声明式配置文件草案**（用于未来抽离通用最小系统、方便其他兵种零改动复用内核），并非现阶段已经落地的运行文件。
+> 它是 [../docs/minimal_system_feasibility.md](../docs/minimal_system_feasibility.md) 中**规划的 Phase 2 声明式配置文件草案**（用于未来抽离通用最小系统、方便其他兵种零改动复用内核），并非现阶段已经落地的运行文件。
 
 ---
 
@@ -23,7 +23,7 @@
 
 完整架构图、61 个 RPC 接口分类矩阵、DWARF `-g` 依赖、SWD 带宽边界与分阶段路线图见：
 
-- [docs/minimal_system_feasibility.md](docs/minimal_system_feasibility.md)
+- [../docs/minimal_system_feasibility.md](../docs/minimal_system_feasibility.md)
 
 ### 三阶段进度
 

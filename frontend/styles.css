@@ -15,7 +15,7 @@
   --green: #22c55e;
   --text: #f1f5f9;
   --text-dim: #a1adc0;
-  --ui-base-size: 14px;
+  --ui-base-size: 17px;
   --graph-row-h: 28px;
   --mono: "Cascadia Mono", "Cascadia Code", "Consolas", "Noto Sans SC", "Source Han Sans CN", "Microsoft YaHei", monospace;
   --ui: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans CN", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
@@ -580,7 +580,7 @@ canvas { width: 100%; background: var(--bg-well); border: 1px solid var(--border
 .modal-box { width: 880px; max-width: 95vw; max-height: 85vh; }
 .modal-body { max-height: 55vh; overflow-y: auto; font-family: var(--mono); font-size: 0.86rem; background: var(--bg-well); padding: 10px; border: 1px solid var(--border); border-radius: 3px; }
 
-.settings-modal-box { width: 580px; max-width: 95vw; max-height: 88vh; overflow-y: auto; }
+.settings-modal-box { width: 660px; max-width: 95vw; max-height: 90vh; overflow-y: auto; }
 .toolchain-modal-box { width: 960px; max-width: 96vw; max-height: 92vh; overflow-y: auto; }
 .toolchain-table-box { max-height: min(44vh, 360px); }
 .toolchain-tbl td { text-align: left !important; vertical-align: middle; }
