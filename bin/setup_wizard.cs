@@ -1,0 +1,561 @@
+// Lightweight online/offline Windows installer & startup configurator for Jellyfish Tuner.
+// Built with built-in .NET Framework 4.x csc.exe (zero third-party dependencies, <100 KB).
+// Downloads the latest JellyfishTuner-v*-win64.zip from GitHub Releases (or uses a local zip next to Setup.exe),
+// preserves existing user data on upgrades, writes startup preferences from plans/START_CONFIG.md, and creates shortcuts.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace JellyfishSetup
+{
+    internal static class NativeDpi
+    {
+        [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr v);
+        [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
+        public static void Enable()
+        {
+            try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch { }
+            try { SetProcessDPIAware(); } catch { }
+        }
+    }
+
+    internal sealed class SetupOptions
+    {
+        public string InstallDir;
+        public string Mode = "full";     // "full" | "youth"
+        public string Lang = "zh";       // "zh" | "en"
+        public bool SkipGitHub = true;
+        public bool CreateShortcut = true;
+        public bool LaunchAfter = true;
+        public string LocalZipOverride;
+    }
+
+    internal static class InstallerCore
+    {
+        private const string ReleasesLatestApi = "https://api.github.com/repos/CwaysY/Jellyfish_Tuner/releases/latest";
+
+        public static string FindLocalPayloadZip()
+        {
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string[] zips = Directory.GetFiles(baseDir, "JellyfishTuner*.zip");
+                if (zips.Length > 0)
+                {
+                    Array.Sort(zips, StringComparer.OrdinalIgnoreCase);
+                    return zips[zips.Length - 1];
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static bool ShouldPreserveOnUpgrade(string relUnix)
+        {
+            string l = relUnix.ToLowerInvariant();
+            return l == "data/config.json"
+                || l == "data/gh_session.dpapi"
+                || l.StartsWith("data/webview2_profile/")
+                || l.StartsWith("data/edge_profile/")
+                || l.StartsWith("backups/")
+                || l.StartsWith("exports/")
+                || l.StartsWith("logs/");
+        }
+
+        public static string FetchLatestAssetUrl(out string assetName, out long expectedSize)
+        {
+            assetName = null;
+            expectedSize = 0;
+            ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)768 | SecurityProtocolType.Tls;
+            var req = (HttpWebRequest)WebRequest.Create(ReleasesLatestApi);
+            req.UserAgent = "Jellyfish-Tuner-Setup";
+            req.Accept = "application/vnd.github+json";
+            req.Timeout = 15000;
+            req.ReadWriteTimeout = 15000;
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+            {
+                string raw = sr.ReadToEnd();
+                var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                var obj = ser.Deserialize<Dictionary<string, object>>(raw);
+                if (obj != null && obj.ContainsKey("assets") && obj["assets"] is System.Collections.ArrayList)
+                {
+                    var assets = (System.Collections.ArrayList)obj["assets"];
+                    foreach (object item in assets)
+                    {
+                        var a = item as Dictionary<string, object>;
+                        if (a == null) continue;
+                        string nm = a.ContainsKey("name") ? Convert.ToString(a["name"]) : "";
+                        if (nm.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && nm.IndexOf("JellyfishTuner", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            assetName = nm;
+                            if (a.ContainsKey("size")) expectedSize = Convert.ToInt64(a["size"]);
+                            return a.ContainsKey("browser_download_url") ? Convert.ToString(a["browser_download_url"]) : null;
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
+        public static void DownloadFile(string url, string destPath, long expectedSize, CancellationToken ct, Action<long, long> onProgress)
+        {
+            ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)768 | SecurityProtocolType.Tls;
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "Jellyfish-Tuner-Setup";
+            req.Timeout = 30000;
+            req.ReadWriteTimeout = 30000;
+            req.AllowAutoRedirect = true;
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var src = resp.GetResponseStream())
+            using (var dst = File.Create(destPath))
+            {
+                long total = resp.ContentLength > 0 ? resp.ContentLength : expectedSize;
+                long done = 0;
+                byte[] buf = new byte[65536];
+                int n;
+                long lastReport = 0;
+                while ((n = src.Read(buf, 0, buf.Length)) > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    dst.Write(buf, 0, n);
+                    done += n;
+                    if (done - lastReport >= 131072 || (total > 0 && done >= total))
+                    {
+                        lastReport = done;
+                        if (onProgress != null) onProgress(done, total);
+                    }
+                }
+                if (onProgress != null) onProgress(done, total);
+            }
+        }
+
+        public static void ExtractPayload(string zipPath, string installDir, CancellationToken ct, Action<int, int, string> onProgress)
+        {
+            Directory.CreateDirectory(installDir);
+            using (var archive = ZipFile.OpenRead(zipPath))
+            {
+                // Detect optional single top-level directory prefix in archive
+                string commonPrefix = null;
+                foreach (var entry in archive.Entries)
+                {
+                    string norm = entry.FullName.Replace('\\', '/');
+                    int slash = norm.IndexOf('/');
+                    if (slash <= 0) { commonPrefix = ""; break; }
+                    string head = norm.Substring(0, slash + 1);
+                    if (commonPrefix == null) commonPrefix = head;
+                    else if (!string.Equals(commonPrefix, head, StringComparison.OrdinalIgnoreCase)) { commonPrefix = ""; break; }
+                }
+                if (commonPrefix == null) commonPrefix = "";
+
+                int total = archive.Entries.Count;
+                int idx = 0;
+                string rootFull = Path.GetFullPath(installDir);
+                if (!rootFull.EndsWith(Path.DirectorySeparatorChar.ToString())) rootFull += Path.DirectorySeparatorChar;
+
+                foreach (var entry in archive.Entries)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    idx++;
+                    string rel = entry.FullName.Replace('\\', '/');
+                    if (commonPrefix.Length > 0 && rel.StartsWith(commonPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        rel = rel.Substring(commonPrefix.Length);
+                    }
+                    if (string.IsNullOrEmpty(rel) || rel.EndsWith("/")) continue;
+
+                    string target = Path.GetFullPath(Path.Combine(installDir, rel.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!target.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) continue; // Zip-Slip guard
+
+                    if (File.Exists(target) && ShouldPreserveOnUpgrade(rel)) continue;
+
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    entry.ExtractToFile(target, true);
+                    if (idx % 20 == 0 || idx == total)
+                    {
+                        if (onProgress != null) onProgress(idx, total, rel);
+                    }
+                }
+            }
+        }
+
+        public static void WriteStartupPreferences(string installDir, SetupOptions opt)
+        {
+            string dataDir = Path.Combine(installDir, "data");
+            Directory.CreateDirectory(dataDir);
+            string cfgPath = Path.Combine(dataDir, "config.json");
+            string examplePath = Path.Combine(installDir, "config.example.json");
+            var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            Dictionary<string, object> cfg = new Dictionary<string, object>();
+
+            string readFrom = File.Exists(cfgPath) ? cfgPath : (File.Exists(examplePath) ? examplePath : null);
+            if (readFrom != null)
+            {
+                try
+                {
+                    var loaded = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(readFrom, Encoding.UTF8));
+                    if (loaded != null) cfg = loaded;
+                }
+                catch { }
+            }
+
+            cfg["defaultUiMode"] = (opt.Mode == "youth") ? "youth" : "full";
+            cfg["defaultLang"] = (opt.Lang == "en") ? "en" : "zh";
+            cfg["skipGitHubLogin"] = opt.SkipGitHub;
+            cfg["startupConfigured"] = true;
+            cfg["openGitHubOnStart"] = !opt.SkipGitHub;
+
+            File.WriteAllText(cfgPath, PrettyJson(ser.Serialize(cfg)), Encoding.UTF8);
+        }
+
+        private static string PrettyJson(string json)
+        {
+            var sb = new StringBuilder();
+            bool inStr = false;
+            int indent = 0;
+            for (int i = 0; i < json.Length; i++)
+            {
+                char c = json[i];
+                if (inStr)
+                {
+                    sb.Append(c);
+                    if (c == '\\' && i + 1 < json.Length) { sb.Append(json[++i]); }
+                    else if (c == '"') inStr = false;
+                    continue;
+                }
+                if (c == '"') { inStr = true; sb.Append(c); }
+                else if (c == '{' || c == '[') { sb.Append(c); sb.Append("\n"); indent++; sb.Append(' ', indent * 2); }
+                else if (c == '}' || c == ']') { sb.Append("\n"); indent = Math.Max(0, indent - 1); sb.Append(' ', indent * 2); sb.Append(c); }
+                else if (c == ',') { sb.Append(c); sb.Append("\n"); sb.Append(' ', indent * 2); }
+                else if (c == ':') { sb.Append(": "); }
+                else if (!char.IsWhiteSpace(c)) sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        public static void CreateDesktopShortcut(string installDir)
+        {
+            try
+            {
+                string exe = Path.Combine(installDir, "JellyfishTuner.exe");
+                if (!File.Exists(exe)) return;
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string lnk = Path.Combine(desktop, "Jellyfish Tuner.lnk");
+                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+                if (shellType == null) return;
+                dynamic shell = Activator.CreateInstance(shellType);
+                dynamic sc = shell.CreateShortcut(lnk);
+                sc.TargetPath = exe;
+                sc.WorkingDirectory = installDir;
+                sc.Description = "Jellyfish Tuner - Suspension & Gimbal Control Suite";
+                string ico = Path.Combine(installDir, "bin", "jellyfish.ico");
+                if (File.Exists(ico)) sc.IconLocation = ico;
+                sc.Save();
+            }
+            catch { }
+        }
+
+        public static void RunInstall(SetupOptions opt, CancellationToken ct, Action<string, int> report)
+        {
+            string localZip = !string.IsNullOrEmpty(opt.LocalZipOverride) ? opt.LocalZipOverride : FindLocalPayloadZip();
+            string tempZip = null;
+            string zipToUse = localZip;
+
+            try
+            {
+                if (string.IsNullOrEmpty(zipToUse) || !File.Exists(zipToUse))
+                {
+                    if (report != null) report("正在查询 GitHub 最新发行包...", -1);
+                    string assetName;
+                    long expectedSize;
+                    string url = FetchLatestAssetUrl(out assetName, out expectedSize);
+                    if (string.IsNullOrEmpty(url))
+                    {
+                        throw new Exception("未在 GitHub Releases 最新版本中找到 JellyfishTuner-*.zip 安装包。\n请确认网络可访问 GitHub，或将离线 zip 放在 Setup.exe 同目录后重试。");
+                    }
+                    tempZip = Path.Combine(Path.GetTempPath(), "jft_setup_" + Guid.NewGuid().ToString("N") + ".zip");
+                    DownloadFile(url, tempZip, expectedSize, ct, (done, total) =>
+                    {
+                        int pct = (total > 0) ? (int)Math.Min(100, (done * 100L) / total) : -1;
+                        double dMb = done / 1048576.0;
+                        double tMb = total / 1048576.0;
+                        string msg = (total > 0)
+                            ? string.Format("正在下载 {0}: {1:F1} / {2:F1} MB ({3}%)", assetName, dMb, tMb, pct)
+                            : string.Format("正在下载 {0}: {1:F1} MB", assetName, dMb);
+                        if (report != null) report(msg, pct >= 0 ? (int)(pct * 0.72) : -1);
+                    });
+                    zipToUse = tempZip;
+                }
+                else
+                {
+                    if (report != null) report("检测到同目录离线安装包: " + Path.GetFileName(zipToUse), 15);
+                }
+
+                if (report != null) report("正在解压文件到安装目录...", 74);
+                ExtractPayload(zipToUse, opt.InstallDir, ct, (idx, total, rel) =>
+                {
+                    int pct = 74 + (int)((idx * 22L) / Math.Max(1, total));
+                    if (report != null) report(string.Format("正在安装 ({0}/{1}): {2}", idx, total, Path.GetFileName(rel)), pct);
+                });
+
+                if (report != null) report("正在写入启动配置与快捷方式...", 97);
+                WriteStartupPreferences(opt.InstallDir, opt);
+                if (opt.CreateShortcut) CreateDesktopShortcut(opt.InstallDir);
+                if (report != null) report("安装完成！", 100);
+            }
+            finally
+            {
+                if (!string.IsNullOrEmpty(tempZip) && File.Exists(tempZip))
+                {
+                    try { File.Delete(tempZip); } catch { }
+                }
+            }
+        }
+    }
+
+    internal sealed class SetupForm : Form
+    {
+        private readonly TextBox _txtDir;
+        private readonly RadioButton _rbFull, _rbYouth;
+        private readonly RadioButton _rbZh, _rbEn;
+        private readonly RadioButton _rbGhSkip, _rbGhLogin;
+        private readonly CheckBox _chkShortcut, _chkLaunch;
+        private readonly ProgressBar _progress;
+        private readonly Label _lblStatus;
+        private readonly Button _btnInstall, _btnCancel, _btnBrowse;
+        private CancellationTokenSource _cts;
+        private bool _installing;
+
+        public SetupForm()
+        {
+            Text = "Jellyfish Tuner 安装与启动配置";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(580, 500);
+            BackColor = Color.FromArgb(11, 12, 16);
+            ForeColor = Color.FromArgb(241, 245, 249);
+            Font = new Font("Microsoft YaHei UI", 9.5f);
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            Color cardBg = Color.FromArgb(20, 23, 31);
+            Color border = Color.FromArgb(46, 54, 72);
+            Color gold = Color.FromArgb(214, 160, 75);
+            Color dim = Color.FromArgb(161, 173, 192);
+
+            var hdr = new Panel { Left = 0, Top = 0, Width = 580, Height = 72, BackColor = Color.FromArgb(16, 18, 26) };
+            var accent = new Panel { Left = 0, Top = 70, Width = 580, Height = 2, BackColor = gold };
+            var pic = new PictureBox { Left = 20, Top = 14, Width = 44, Height = 44, SizeMode = PictureBoxSizeMode.Zoom };
+            try { if (Icon != null) pic.Image = Icon.ToBitmap(); } catch { }
+            var title = new Label { Left = 76, Top = 14, AutoSize = true, Text = "Jellyfish Tuner 安装向导", Font = new Font("Microsoft YaHei UI", 13.5f, FontStyle.Bold), ForeColor = Color.White };
+            string localZip = InstallerCore.FindLocalPayloadZip();
+            var sub = new Label
+            {
+                Left = 77, Top = 42, AutoSize = true, ForeColor = gold, Font = new Font("Microsoft YaHei UI", 8.5f),
+                Text = localZip != null ? "离线模式：将直接安装同目录 " + Path.GetFileName(localZip) : "在线模式：自动从 GitHub Releases 下载并安装最新版"
+            };
+            hdr.Controls.AddRange(new Control[] { pic, title, sub, accent });
+            Controls.Add(hdr);
+
+            // Install path
+            var lblDir = new Label { Left = 24, Top = 88, AutoSize = true, Text = "安装目录", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold) };
+            _txtDir = new TextBox
+            {
+                Left = 24, Top = 112, Width = 444, Height = 28,
+                BackColor = Color.FromArgb(13, 15, 20), ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle,
+                Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JellyfishTuner")
+            };
+            _btnBrowse = new Button
+            {
+                Left = 476, Top = 111, Width = 80, Height = 27, Text = "浏览…",
+                FlatStyle = FlatStyle.Flat, BackColor = cardBg, ForeColor = Color.White
+            };
+            _btnBrowse.FlatAppearance.BorderColor = border;
+            _btnBrowse.Click += delegate
+            {
+                using (var dlg = new FolderBrowserDialog { Description = "选择 Jellyfish Tuner 安装目录", SelectedPath = _txtDir.Text })
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+                    {
+                        _txtDir.Text = dlg.SelectedPath;
+                    }
+                }
+            };
+            Controls.AddRange(new Control[] { lblDir, _txtDir, _btnBrowse });
+
+            // Group 1: Default Launch Mode
+            var grpMode = MakeCard(24, 150, 532, 66, cardBg, border);
+            grpMode.Controls.Add(new Label { Left = 14, Top = 9, AutoSize = true, Text = "1. 默认启动版本（上位机顶栏可临时切换，设置中可修改默认项）", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold) });
+            _rbFull = new RadioButton { Left = 16, Top = 35, AutoSize = true, Text = "完整版 (Full · 烧录 / 标定 / 示波器 / Git)", Checked = true, ForeColor = Color.White };
+            _rbYouth = new RadioButton { Left = 310, Top = 35, AutoSize = true, Text = "青春版 (Lite · 仅电机与通信)", ForeColor = Color.White };
+            grpMode.Controls.AddRange(new Control[] { _rbFull, _rbYouth });
+            Controls.Add(grpMode);
+
+            // Group 2: Language
+            var grpLang = MakeCard(24, 226, 532, 62, cardBg, border);
+            grpLang.Controls.Add(new Label { Left = 14, Top = 8, AutoSize = true, Text = "2. 界面语言", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold) });
+            _rbZh = new RadioButton { Left = 16, Top = 32, AutoSize = true, Text = "简体中文（默认）", Checked = true, ForeColor = Color.White };
+            _rbEn = new RadioButton { Left = 220, Top = 32, AutoSize = true, Text = "English", ForeColor = Color.White };
+            grpLang.Controls.AddRange(new Control[] { _rbZh, _rbEn });
+            Controls.Add(grpLang);
+
+            // Group 3: GitHub login
+            var grpGh = MakeCard(24, 298, 532, 64, cardBg, border);
+            grpGh.Controls.Add(new Label { Left = 14, Top = 8, AutoSize = true, Text = "3. GitHub 登录（可选）", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold) });
+            _rbGhSkip = new RadioButton { Left = 16, Top = 33, AutoSize = true, Text = "跳过登录（推荐机械/硬件同学）", Checked = true, ForeColor = Color.White };
+            _rbGhLogin = new RadioButton { Left = 285, Top = 33, AutoSize = true, Text = "首次打开前往登录 GitHub", ForeColor = Color.White };
+            grpGh.Controls.AddRange(new Control[] { _rbGhSkip, _rbGhLogin });
+            Controls.Add(grpGh);
+
+            _chkShortcut = new CheckBox { Left = 26, Top = 374, AutoSize = true, Text = "创建桌面快捷方式", Checked = true, ForeColor = dim };
+            _chkLaunch = new CheckBox { Left = 200, Top = 374, AutoSize = true, Text = "安装完成后立即启动 Jellyfish Tuner", Checked = true, ForeColor = dim };
+            Controls.AddRange(new Control[] { _chkShortcut, _chkLaunch });
+
+            _lblStatus = new Label { Left = 24, Top = 404, Width = 532, Height = 20, Text = "准备就绪，点击「立即安装」开始。", ForeColor = dim, Font = new Font("Microsoft YaHei UI", 8.5f) };
+            _progress = new ProgressBar { Left = 24, Top = 426, Width = 532, Height = 16, Minimum = 0, Maximum = 100, Value = 0 };
+            Controls.AddRange(new Control[] { _lblStatus, _progress });
+
+            _btnCancel = new Button { Left = 358, Top = 454, Width = 92, Height = 32, Text = "取消", FlatStyle = FlatStyle.Flat, BackColor = cardBg, ForeColor = Color.White };
+            _btnCancel.FlatAppearance.BorderColor = border;
+            _btnCancel.Click += delegate
+            {
+                if (_installing && _cts != null) { _cts.Cancel(); _lblStatus.Text = "正在取消..."; }
+                else Close();
+            };
+
+            _btnInstall = new Button { Left = 460, Top = 454, Width = 96, Height = 32, Text = "立即安装", FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(184, 131, 50), ForeColor = Color.White, Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold) };
+            _btnInstall.FlatAppearance.BorderColor = Color.FromArgb(234, 179, 8);
+            _btnInstall.Click += async delegate { await StartInstallAsync(); };
+            Controls.AddRange(new Control[] { _btnCancel, _btnInstall });
+        }
+
+        private static Panel MakeCard(int x, int y, int w, int h, Color bg, Color border)
+        {
+            var p = new Panel { Left = x, Top = y, Width = w, Height = h, BackColor = bg };
+            p.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (var pen = new Pen(border, 1))
+                {
+                    e.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1);
+                }
+            };
+            return p;
+        }
+
+        private async Task StartInstallAsync()
+        {
+            string dir = (_txtDir.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(dir))
+            {
+                MessageBox.Show(this, "请先选择有效的安装目录。", "Jellyfish Tuner 安装向导", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            var opt = new SetupOptions
+            {
+                InstallDir = dir,
+                Mode = _rbYouth.Checked ? "youth" : "full",
+                Lang = _rbEn.Checked ? "en" : "zh",
+                SkipGitHub = _rbGhSkip.Checked,
+                CreateShortcut = _chkShortcut.Checked,
+                LaunchAfter = _chkLaunch.Checked,
+            };
+
+            _installing = true;
+            _cts = new CancellationTokenSource();
+            _btnInstall.Enabled = false;
+            _btnBrowse.Enabled = false;
+            _txtDir.Enabled = false;
+            _progress.Style = ProgressBarStyle.Marquee;
+
+            try
+            {
+                await Task.Run(() => InstallerCore.RunInstall(opt, _cts.Token, (msg, pct) =>
+                {
+                    if (IsDisposed) return;
+                    BeginInvoke((Action)(() =>
+                    {
+                        _lblStatus.Text = msg;
+                        if (pct < 0)
+                        {
+                            _progress.Style = ProgressBarStyle.Marquee;
+                        }
+                        else
+                        {
+                            _progress.Style = ProgressBarStyle.Continuous;
+                            _progress.Value = Math.Max(0, Math.Min(100, pct));
+                        }
+                    }));
+                }));
+
+                _progress.Style = ProgressBarStyle.Continuous;
+                _progress.Value = 100;
+                _lblStatus.Text = "安装成功！";
+                string exe = Path.Combine(opt.InstallDir, "JellyfishTuner.exe");
+                if (opt.LaunchAfter && File.Exists(exe))
+                {
+                    Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = opt.InstallDir, UseShellExecute = true });
+                }
+                Close();
+            }
+            catch (OperationCanceledException)
+            {
+                _progress.Style = ProgressBarStyle.Continuous;
+                _progress.Value = 0;
+                _lblStatus.Text = "已取消安装。";
+            }
+            catch (Exception ex)
+            {
+                _progress.Style = ProgressBarStyle.Continuous;
+                _lblStatus.Text = "安装失败：" + ex.Message;
+                MessageBox.Show(this, ex.Message, "安装失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                _installing = false;
+                _btnInstall.Enabled = true;
+                _btnBrowse.Enabled = true;
+                _txtDir.Enabled = true;
+                if (_cts != null) { _cts.Dispose(); _cts = null; }
+            }
+        }
+    }
+
+    internal static class Program
+    {
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            NativeDpi.Enable();
+            // Headless automated install support for CI/offline verification tests.
+            if (args != null && Array.IndexOf(args, "--headless-install") >= 0)
+            {
+                var opt = new SetupOptions { LaunchAfter = false, CreateShortcut = false };
+                for (int i = 0; i < args.Length; i++)
+                {
+                    if (args[i] == "--zip" && i + 1 < args.Length) opt.LocalZipOverride = args[++i];
+                    else if (args[i] == "--dest" && i + 1 < args.Length) opt.InstallDir = args[++i];
+                    else if (args[i] == "--mode" && i + 1 < args.Length) opt.Mode = args[++i];
+                    else if (args[i] == "--lang" && i + 1 < args.Length) opt.Lang = args[++i];
+                    else if (args[i] == "--skip-gh" && i + 1 < args.Length) opt.SkipGitHub = args[++i] != "0";
+                }
+                if (string.IsNullOrEmpty(opt.InstallDir)) return 2;
+                InstallerCore.RunInstall(opt, CancellationToken.None, (m, p) => Console.WriteLine(p + "% " + m));
+                return 0;
+            }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new SetupForm());
+            return 0;
+        }
+    }
+}

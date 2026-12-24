@@ -53,6 +53,27 @@ try {
     foreach ($line in $buildOut) { if ($null -ne $line) { Write-BuildLog ([string]$line) } }
     if ($buildRc -ne 0) { throw "Compile serial_bridge.exe failed (exit $buildRc)" }
 
+    $setupCs = Join-Path $RootDir "bin\setup_wizard.cs"
+    $setupExe = Join-Path $RootDir "JellyfishTuner-Setup.exe"
+    if (Test-Path $setupCs) {
+        Write-BuildLog "[build_exe] Compiling JellyfishTuner-Setup.exe..."
+        $setupArgs = @("/nologo", "/optimize+", "/target:winexe", "/out:$setupExe")
+        if (Test-Path $iconFile) { $setupArgs += "/win32icon:$iconFile" }
+        $setupArgs += @(
+            $setupCs,
+            "/r:System.Windows.Forms.dll",
+            "/r:System.Drawing.dll",
+            "/r:System.IO.Compression.dll",
+            "/r:System.IO.Compression.FileSystem.dll",
+            "/r:System.Web.Extensions.dll",
+            "/r:Microsoft.CSharp.dll"
+        )
+        $buildOut = & $csc @setupArgs 2>&1
+        $buildRc = $LASTEXITCODE
+        foreach ($line in $buildOut) { if ($null -ne $line) { Write-BuildLog ([string]$line) } }
+        if ($buildRc -ne 0) { throw "Compile JellyfishTuner-Setup.exe failed (exit $buildRc)" }
+    }
+
     if (-not (Test-Path $launcherExe)) { throw "Compile reported success but $launcherExe was not created (antivirus may have removed it)" }
     if (-not (Test-Path $bridgeExe)) { throw "Compile reported success but $bridgeExe was not created (antivirus may have removed it)" }
     Write-BuildLog "[build_exe] Done."

@@ -46,11 +46,13 @@ const state = {
   graphRowHeight: 28,
   detectedFonts: null,
   uiMode: "full",
+  defaultUiMode: "full",
   sidebarCollapsed: false,
   autoFontSize: true,
   taskHudMinimized: false,
   taskHudOpen: false,
   taskHudMeta: null,
+  wizDraft: { mode: "full", lang: "zh", gh: "skip" },
 };
 
 const FONT_STORAGE_KEY = "jft_ui_font";
@@ -381,8 +383,8 @@ function syncSettingsModalState() {
   document.querySelectorAll("[data-lang-opt]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.langOpt === lang);
   });
-  document.querySelectorAll("[data-ui-mode-opt]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.uiModeOpt === state.uiMode);
+  document.querySelectorAll("[data-default-mode-opt]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.defaultModeOpt === state.defaultUiMode);
   });
   applyFontSizePx(state.fontSizePx, { save: false, redraw: false });
   syncAutoFontBtn();
@@ -4953,11 +4955,12 @@ document.querySelectorAll("[data-lang-opt]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const lang = btn.dataset.langOpt;
     applyLanguageChange(lang);
+    rpc("config.savePreferences", { defaultLang: lang }).catch(() => {});
     showToast(
       lang === "en" ? "Language Switched to English" : "已切换为简体中文",
-      lang === "en" ? "UI labels updated" : "界面文本已同步切换",
+      lang === "en" ? "UI labels updated & saved as default" : "界面文本已同步切换并设为默认启动语言",
       "ok",
-      2000
+      2200
     );
   });
 });
@@ -4987,8 +4990,88 @@ document.querySelectorAll("[data-font-preset]").forEach((btn) => {
 });
 document.querySelectorAll("[data-ui-mode-opt]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    setUiMode(btn.dataset.uiModeOpt, { save: true, notify: true });
+    // Topbar switch toggles the current session only; default launch edition is configured in Settings.
+    setUiMode(btn.dataset.uiModeOpt, { save: false, notify: true });
   });
+});
+document.querySelectorAll("[data-default-mode-opt]").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const nextDef = btn.dataset.defaultModeOpt === "youth" ? "youth" : "full";
+    state.defaultUiMode = nextDef;
+    setUiMode(nextDef, { save: true, notify: false });
+    syncSettingsModalState();
+    try {
+      await rpc("config.savePreferences", { defaultUiMode: nextDef, startupConfigured: true });
+      showToast(
+        tl("默认启动版本已更新", "Default Launch Mode Saved"),
+        nextDef === "youth"
+          ? tl("后续启动将默认进入「青春版」，顶栏仍可临时切换", "Future launches default to Lite mode")
+          : tl("后续启动将默认进入「完整版」，顶栏仍可临时切换", "Future launches default to Full mode"),
+        "ok",
+        2600
+      );
+    } catch (e) {
+      toastError(e);
+    }
+  });
+});
+
+function syncStartupWizardUi() {
+  document.querySelectorAll("[data-wiz-mode]").forEach((b) => b.classList.toggle("active", b.dataset.wizMode === state.wizDraft.mode));
+  document.querySelectorAll("[data-wiz-lang]").forEach((b) => b.classList.toggle("active", b.dataset.wizLang === state.wizDraft.lang));
+  document.querySelectorAll("[data-wiz-gh]").forEach((b) => b.classList.toggle("active", b.dataset.wizGh === state.wizDraft.gh));
+}
+function openStartupWizard(cfg = {}) {
+  state.wizDraft = {
+    mode: cfg.defaultUiMode === "youth" ? "youth" : (state.defaultUiMode || "full"),
+    lang: cfg.defaultLang === "en" ? "en" : "zh",
+    gh: cfg.skipGitHubLogin === false ? "login" : "skip",
+  };
+  syncStartupWizardUi();
+  $("startupWizardModal")?.classList.remove("hidden");
+}
+document.querySelectorAll("[data-wiz-mode]").forEach((b) => {
+  b.addEventListener("click", () => { state.wizDraft.mode = b.dataset.wizMode; syncStartupWizardUi(); });
+});
+document.querySelectorAll("[data-wiz-lang]").forEach((b) => {
+  b.addEventListener("click", () => {
+    state.wizDraft.lang = b.dataset.wizLang;
+    applyLanguageChange(state.wizDraft.lang);
+    syncStartupWizardUi();
+  });
+});
+document.querySelectorAll("[data-wiz-gh]").forEach((b) => {
+  b.addEventListener("click", () => { state.wizDraft.gh = b.dataset.wizGh; syncStartupWizardUi(); });
+});
+$("btnOpenStartupWizard")?.addEventListener("click", () => {
+  closeSettingsModal();
+  openStartupWizard(state.status?.config || {});
+});
+$("btnSaveStartupWizard")?.addEventListener("click", async () => {
+  const { mode, lang, gh } = state.wizDraft;
+  const skipGh = gh !== "login";
+  state.defaultUiMode = mode;
+  applyLanguageChange(lang);
+  setUiMode(skipGh ? mode : "full", { save: true, notify: false });
+  try {
+    const st = await rpc("config.savePreferences", {
+      defaultUiMode: mode,
+      defaultLang: lang,
+      skipGitHubLogin: skipGh,
+      startupConfigured: true,
+      openGitHubOnStart: false,
+    });
+    if (st) state.status = st;
+  } catch (e) {
+    toastError(e);
+  }
+  $("startupWizardModal")?.classList.add("hidden");
+  if (!skipGh) {
+    document.querySelector('.nav-item[data-tab="git"]')?.click();
+    showToast(tl("启动配置已保存", "Startup Saved"), tl("已为你打开 GitHub 登录页", "Opened GitHub login page"), "ok", 2600);
+  } else {
+    showToast(tl("启动配置已保存", "Startup Saved"), mode === "youth" ? tl("已设为默认启动「青春版」", "Default launch: Lite Mode") : tl("已设为默认启动「完整版」", "Default launch: Full Mode"), "ok", 2600);
+  }
 });
 let brandJellyWiggleTimer = 0;
 $("brandJellyLogo")?.addEventListener("dblclick", () => {
@@ -5103,7 +5186,24 @@ $("btnResetSettings")?.addEventListener("click", () => {
     syncUpdateControlsLabel();
     renderCalibBoardVisibility(state.board);
     renderYouthDashboard();
-    renderStatus(await rpc("status.get"));
+    const initSt = await rpc("status.get");
+    const initCfg = initSt?.config || {};
+    if (initCfg.defaultLang === "en" || initCfg.defaultLang === "zh") {
+      applyLanguageChange(initCfg.defaultLang);
+    }
+    if (initCfg.defaultUiMode === "youth" || initCfg.defaultUiMode === "full") {
+      state.defaultUiMode = initCfg.defaultUiMode;
+      setUiMode(initCfg.defaultUiMode, { save: false, notify: false });
+    }
+    syncSettingsModalState();
+    renderStatus(initSt);
+    if (!initCfg.startupConfigured) {
+      openStartupWizard(initCfg);
+    } else if (initCfg.openGitHubOnStart && !initCfg.skipGitHubLogin) {
+      setUiMode("full", { save: false, notify: false });
+      document.querySelector('.nav-item[data-tab="git"]')?.click();
+      rpc("config.savePreferences", { openGitHubOnStart: false }).catch(() => {});
+    }
     refreshToolchainStatus().catch(() => {});
     await refreshBackups();
     await refreshComList();

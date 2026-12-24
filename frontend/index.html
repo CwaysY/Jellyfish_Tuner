@@ -922,8 +922,8 @@
               <div class="settings-group-desc" data-i18n="set.mode_desc">机械速查推荐「青春版」（仅电机与通信）；研发调试推荐「完整版」</div>
             </div>
             <div class="seg-switch" id="settingsModeSwitch">
-              <button type="button" class="seg-btn" data-ui-mode-opt="youth" data-i18n="mode.youth">青春版</button>
-              <button type="button" class="seg-btn active" data-ui-mode-opt="full" data-i18n="mode.full">完整版</button>
+              <button type="button" class="seg-btn" data-default-mode-opt="youth" data-i18n="mode.youth">青春版</button>
+              <button type="button" class="seg-btn active" data-default-mode-opt="full" data-i18n="mode.full">完整版</button>
             </div>
           </div>
         </div>
@@ -982,9 +982,56 @@
         </div>
       </div>
 
+      <div class="card-actions" style="justify-content:space-between">
+        <button id="btnOpenStartupWizard" type="button" class="btn btn-ghost" data-i18n="set.reopen_wizard">启动向导</button>
+        <div class="btn-row">
+          <button id="btnResetSettings" class="btn btn-ghost" data-i18n="set.reset">恢复默认</button>
+          <button id="btnDoneSettings" class="btn btn-gold" data-i18n="set.done">完成</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- First-Run Startup Configuration Wizard (from plans/START_CONFIG.md) -->
+  <div id="startupWizardModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="chamfer-card settings-modal-box">
+      <div class="card-head">
+        <span class="card-title" data-i18n="wiz.title">Jellyfish Tuner · 首次启动配置</span>
+      </div>
+      <div class="card-desc" data-i18n="wiz.subtitle">选择默认启动版本、语言与可选 GitHub 登录（后续可在右上角设置中随时修改）</div>
+      <div class="settings-stack">
+        <div class="settings-group">
+          <div class="settings-group-head">
+            <div class="settings-group-title" data-i18n="wiz.mode_lbl">1. 默认启动版本</div>
+            <div class="seg-switch" id="wizModeSwitch">
+              <button type="button" class="seg-btn active" data-wiz-mode="full" data-i18n="wiz.mode_full">完整版 (Full)</button>
+              <button type="button" class="seg-btn" data-wiz-mode="youth" data-i18n="wiz.mode_youth">青春版 (Lite)</button>
+            </div>
+          </div>
+          <div class="settings-group-desc" data-i18n="wiz.mode_desc">完整版含烧录/标定/示波器/Git；青春版仅显示电机与通信状态（适合机械/硬件同学）。运行时顶栏仍可随时临时切换。</div>
+        </div>
+        <div class="settings-group">
+          <div class="settings-group-head">
+            <div class="settings-group-title" data-i18n="wiz.lang_lbl">2. 界面语言（默认中文）</div>
+            <div class="seg-switch" id="wizLangSwitch">
+              <button type="button" class="seg-btn active" data-wiz-lang="zh">简体中文</button>
+              <button type="button" class="seg-btn" data-wiz-lang="en">English</button>
+            </div>
+          </div>
+        </div>
+        <div class="settings-group">
+          <div class="settings-group-head">
+            <div class="settings-group-title" data-i18n="wiz.gh_lbl">3. GitHub 登录（可选）</div>
+            <div class="seg-switch" id="wizGhSwitch">
+              <button type="button" class="seg-btn active" data-wiz-gh="skip" data-i18n="wiz.gh_skip">暂时跳过</button>
+              <button type="button" class="seg-btn" data-wiz-gh="login" data-i18n="wiz.gh_login">进入后前往登录</button>
+            </div>
+          </div>
+          <div class="settings-group-desc" data-i18n="wiz.gh_desc">仅查看电机、通信、烧录或标定时无需登录 GitHub；跳过后可随时在完整版左侧「GitHub / 源码管理」中登录。</div>
+        </div>
+      </div>
       <div class="card-actions" style="justify-content:flex-end">
-        <button id="btnResetSettings" class="btn btn-ghost" data-i18n="set.reset">恢复默认</button>
-        <button id="btnDoneSettings" class="btn btn-gold" data-i18n="set.done">完成</button>
+        <button id="btnSaveStartupWizard" type="button" class="btn btn-gold" data-i18n="wiz.save_btn">保存并开始使用</button>
       </div>
     </div>
   </div>

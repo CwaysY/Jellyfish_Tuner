@@ -1,8 +1,20 @@
 # Jellyfish Tuner
 
-> **开源仓库**：[`CwaysY/Jellyfish_Tuner`](https://github.com/CwaysY/Jellyfish_Tuner)（`Host_Win` 分支）。欢迎机械、硬件和电控同学下载使用。
+> **开源仓库**：[`CwaysY/Jellyfish_Tuner`](https://github.com/CwaysY/Jellyfish_Tuner)（`Host_Win` 分支）  
+> **正式发行版下载（推荐）**：**[前往 GitHub Releases 下载最新版 Setup.exe](https://github.com/CwaysY/Jellyfish_Tuner/releases/latest)**（全部版本：[`/releases`](https://github.com/CwaysY/Jellyfish_Tuner/releases)）
 
 面向 `suspension_infantry`（哨兵 `SENTRY` / 1步兵 `FIRST` / 8步兵 `EIGHTH`）的桌面 SWD 实时观测、调参、标定与固件烧录上位机。
+
+### 快捷安装方式（推荐下载 `Setup.exe`）
+
+1. 打开 **[GitHub Releases 最新版](https://github.com/CwaysY/Jellyfish_Tuner/releases/latest)**，仅需下载 **`JellyfishTuner-Setup.exe`**（不到 100 KB）。
+2. 双击运行安装向导，选择：
+   - 安装目录（默认 `%LocalAppData%\JellyfishTuner`）；
+   - **默认启动版本**：`完整版 (Full)` 或 `青春版 (Lite)`（运行时顶栏可随时临时切换，全局设置中可修改默认项）；
+   - **界面语言**：默认 `简体中文`（可选 `English`）；
+   - **GitHub 登录**：默认跳过（推荐机械 / 硬件同学）。
+3. 点击 **「立即安装」**，向导会自动从 Release 下载对应运行包、解压安装（升级时自动保留已有 `data\config.json` 与登录态）并创建桌面快捷方式。
+4. **赛场离线安装**：若现场无外网，可在同一个 Release 页面同时下载 `JellyfishTuner-v*-win64.zip` 放在 `JellyfishTuner-Setup.exe` 同目录下双击安装，即可 100% 离线完成。
 
 ## 一、给机械 / 硬件同学：只观测（无需固件源码，无需安装工具链）
 
@@ -22,7 +34,7 @@
    git clone -b Host_Win --single-branch https://github.com/CwaysY/Jellyfish_Tuner.git D:\Jellyfish_Tuner
    ```
 2. 双击根目录的 [`Start_JellyfishTuner.bat`](Start_JellyfishTuner.bat)。首次启动会自动使用 Windows 自带的 .NET Framework 4.x `csc.exe` 编译 `JellyfishTuner.exe` 与 `bin\serial_bridge.exe`，然后打开上位机窗口；之后每次启动也会自动重新编译这两个 exe，保证与源码一致。
-3. **运行环境必须安装 Microsoft Edge**（Windows 10/11 一般自带；精简系统若没有，请先安装 Edge）。上位机界面由启动器调用 Edge 的 `--app=` 模式渲染成独立桌面窗口（没有浏览器标签栏/地址栏，并禁用了 Edge 同步/登录提示）。除 Edge 外，不需要安装 Node.js、CMake、Ninja、ARM-GCC 或 OpenOCD（它们已内置或自带）；首次启动本地编译 exe 需要 .NET Framework 4.x（Windows 通常自带，仓库另带 `bin\prebuilt` 预编译兜底）。
+3. **运行环境说明**：Windows 10/11 一般已内置 **Microsoft Edge WebView2 Runtime**，启动器会直接打开真·无边框一体化桌面窗口（若个别精简系统缺少 WebView2 Runtime，会自动回退到 Edge `--app=` 模式）。除系统组件外，不需要安装 Node.js、CMake、Ninja、ARM-GCC 或 OpenOCD（它们已内置或自带）；首次通过源码启动本地编译 exe 需要 .NET Framework 4.x（仓库另带 `bin\prebuilt` 预编译兜底）。
 4. 首次启动会自动生成 `data\config.json`（来自 `config.example.json`）。其中 `workspaceDir` / `elfPath` 等路径是开发机的固件工程路径；**只观测时可以忽略**，上位机会自动回退到 `data\firmware` 里内置的对应板型 ELF。
 
 ### 2. 只观测的操作步骤

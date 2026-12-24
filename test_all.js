@@ -1418,6 +1418,21 @@ async function main() {
   assert(appV12.includes("chassis_cmd_recv.gimbal_yaw_cdeg"), "app.js must support V2 gimbal_yaw_cdeg scope fallback");
   console.log("  OK smiling icon assets, dual-mode Youth/Full UI, collapsible sidebar, Task Focus HUD, ocean effect, V2 chassis_cmd_recv compat & DPI launcher checks");
 
+  console.log("=== 12. Startup Wizard, Default Launch Mode, Setup.exe & README Releases Link ===");
+  const srvSrc = fs.readFileSync(path.join(ROOT, "backend/server.js"), "utf8");
+  const exCfg = JSON.parse(fs.readFileSync(path.join(ROOT, "config.example.json"), "utf8"));
+  const readmeSrc = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  assert(srvSrc.includes('case "config.savePreferences":'), "server.js must expose config.savePreferences RPC");
+  assert.strictEqual(exCfg.defaultUiMode, "full", "config.example.json defaultUiMode should be full");
+  assert.strictEqual(exCfg.defaultLang, "zh", "config.example.json defaultLang should be zh");
+  assert.strictEqual(exCfg.skipGitHubLogin, true, "config.example.json skipGitHubLogin should default true");
+  assert.strictEqual(exCfg.startupConfigured, false, "config.example.json startupConfigured should default false");
+  assert(idxV12.includes('id="startupWizardModal"') && idxV12.includes("data-default-mode-opt") && idxV12.includes('id="btnOpenStartupWizard"'), "index.html must include first-run startup wizard & default-mode setting");
+  assert(fs.existsSync(path.join(ROOT, "bin/setup_wizard.cs")), "bin/setup_wizard.cs must exist");
+  assert(fs.existsSync(path.join(ROOT, "scripts/package_release.ps1")), "scripts/package_release.ps1 must exist");
+  assert(readmeSrc.includes("https://github.com/CwaysY/Jellyfish_Tuner/releases/latest"), "README.md must link directly to GitHub Releases");
+  console.log("  OK startup preferences API, first-run wizard, setup_wizard.cs, package_release.ps1 & README release link");
+
   console.log("\nALL OFFLINE VERIFICATION CHECKS PASSED!");
 }
 

@@ -11,7 +11,9 @@ exports/
 
 # Compiled Windows binaries (locked while running; built locally via scripts/build_exe.ps1)
 /JellyfishTuner.exe
+/JellyfishTuner-Setup.exe
 bin/serial_bridge.exe
+dist/
 *.pdb
 
 # OS & editor scratch files

@@ -318,6 +318,31 @@ function createServer({ engine, onShutdownRequest = null }) {
         return engine.getStatus();
       }
 
+      case "config.savePreferences": {
+        // Persists lightweight UI/startup preferences without requiring a valid workspace or ELF.
+        const allowed = {};
+        if (params.defaultUiMode === "full" || params.defaultUiMode === "youth") {
+          allowed.defaultUiMode = params.defaultUiMode;
+        }
+        if (params.defaultLang === "zh" || params.defaultLang === "en") {
+          allowed.defaultLang = params.defaultLang;
+        }
+        if (typeof params.skipGitHubLogin === "boolean") {
+          allowed.skipGitHubLogin = params.skipGitHubLogin;
+        }
+        if (typeof params.startupConfigured === "boolean") {
+          allowed.startupConfigured = params.startupConfigured;
+        }
+        if (typeof params.openGitHubOnStart === "boolean") {
+          allowed.openGitHubOnStart = params.openGitHubOnStart;
+        }
+        if (Object.keys(allowed).length > 0) {
+          engine.saveConfig(allowed);
+          broadcast("status", engine.getStatus());
+        }
+        return engine.getStatus();
+      }
+
       case "config.read":
         return configMgr.readAllConfig(engine.config.workspaceDir, params.car || engine.config.activeCar || "SENTRY");
 

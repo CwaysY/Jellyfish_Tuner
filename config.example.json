@@ -14,5 +14,9 @@
   },
   "swDefaultDir": "E:\\sim_component\\果冻哨_LAPTOP-D50HCEOM_12月-08-011803-2026_Conflict",
   "activeCar": "SENTRY",
-  "activeBoard": "CHASSIS"
+  "activeBoard": "CHASSIS",
+  "defaultUiMode": "full",
+  "defaultLang": "zh",
+  "skipGitHubLogin": true,
+  "startupConfigured": false
 }
