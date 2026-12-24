@@ -34,17 +34,65 @@ code { font-family: var(--mono); background: #212530; padding: 1px 5px; border-r
 
 .app-shell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 
-/* Topbar */
+/* Unified Frameless Antigravity-Style Topbar */
 .topbar {
-  min-height: 58px;
+  min-height: 44px;
   position: relative;
   z-index: 1080;
-  background: linear-gradient(90deg, #14171f 0%, #101218 65%, #191216 100%);
-  border-bottom: 1px solid var(--border);
+  background: #0d0f15;
+  border-bottom: 1px solid #1e2330;
   display: flex; align-items: center; justify-content: space-between;
-  padding: 6px 12px; gap: 6px 8px; flex-wrap: wrap;
+  padding: 0 0 0 10px; gap: 6px 10px; flex-wrap: nowrap;
+  user-select: none;
 }
-.brand { display: flex; align-items: center; gap: 8px; min-width: 0; flex-shrink: 0; }
+body.is-frameless-host .topbar { cursor: default; }
+.brand { display: flex; align-items: center; gap: 8px; min-width: 0; flex-shrink: 0; padding: 4px 0; }
+.brand-logo svg { width: 26px; height: 26px; display: block; }
+.brand-crumb { display: flex; align-items: center; gap: 6px; white-space: nowrap; line-height: 1.1; }
+.brand-title { font-weight: 700; font-size: 0.92rem; letter-spacing: 0.2px; color: #f1f5f9; white-space: nowrap; }
+.brand-slash { color: #475569; font-weight: 400; font-size: 0.92rem; }
+.brand-board { font-family: var(--mono); font-size: 0.8rem; font-weight: 700; color: #cbd5e1; background: #161b26; border: 1px solid #283044; border-radius: 3px; padding: 1px 6px; }
+.brand-sub { display: none; }
+.brand-mode-badge {
+  display: none;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: #fde68a;
+  background: rgba(214, 160, 75, 0.16);
+  border: 1px solid rgba(214, 160, 75, 0.45);
+  border-radius: 3px;
+  padding: 1px 5px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+body.ui-mode-youth .brand-mode-badge { display: inline-block; }
+body.ui-mode-youth .top-sidebar-btn { display: none !important; }
+body.ui-mode-youth .topbar { flex-wrap: wrap; }
+
+.win-icon-btn {
+  width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 1px solid transparent; border-radius: 5px; color: #94a3b8;
+  cursor: pointer; transition: background 0.12s ease, color 0.12s ease; flex-shrink: 0;
+}
+.win-icon-btn:hover { background: #1b2130; color: #f8fafc; }
+body.sidebar-collapsed .top-sidebar-btn { color: var(--gold); }
+
+/* Keep sidebar inner toggle hidden when unified topbar houses the Antigravity-style panel button */
+.sidebar-head { display: none; }
+
+/* Integrated Frameless Window Controls (shown automatically inside WebView2 host) */
+.win-controls { display: none; align-items: stretch; height: 44px; flex-shrink: 0; margin-left: 2px; }
+body.is-frameless-host .win-controls { display: inline-flex; }
+.win-divider { width: 1px; height: 18px; align-self: center; background: #262d3d; margin: 0 4px 0 6px; }
+.win-ctl-btn {
+  width: 42px; height: 100%; border: none; background: transparent; color: #cbd5e1;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+.win-ctl-btn:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.win-ctl-btn.win-close-btn:hover { background: #e81123; color: #fff; }
+body:not(.is-frameless-host) .topbar { padding-right: 12px; }
 .brand-logo {
   position: relative; z-index: 5; cursor: pointer; user-select: none;
   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
@@ -65,26 +113,6 @@ code { font-family: var(--mono); background: #212530; padding: 1px 5px; border-r
   86%  { transform: scale(0.98, 1.03) rotate(0.4deg); }
   100% { transform: scale(1, 1) rotate(0deg); filter: drop-shadow(0 0 6px rgba(211, 155, 232, 0.38)); }
 }
-.brand-title { font-weight: 800; font-size: 1.02rem; letter-spacing: 0.9px; color: #fff; white-space: nowrap; }
-.brand-sub { font-size: 0.66rem; letter-spacing: 0.45px; color: var(--gold); white-space: nowrap; }
-.brand-mode-badge {
-  display: none;
-  margin-top: 2px;
-  width: fit-content;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  color: #fde68a;
-  background: rgba(214, 160, 75, 0.16);
-  border: 1px solid rgba(214, 160, 75, 0.45);
-  border-radius: 3px;
-  padding: 0 6px;
-  line-height: 1.45;
-  white-space: nowrap;
-}
-body.ui-mode-youth .topbar { flex-wrap: wrap; }
-body.ui-mode-youth .brand-sub { display: none; }
-body.ui-mode-youth .brand-mode-badge { display: inline-block; }
 
 .mode-switch { padding: 2px; flex-shrink: 0; }
 .mode-switch .seg-btn { padding: 3px 8px; font-size: 0.8rem; white-space: nowrap; }
@@ -174,7 +202,7 @@ body.task-focus-open .workspace-body {
   padding: 10px 10px 12px; overflow-y: auto; overflow-x: hidden;
   transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.26s cubic-bezier(0.22, 1, 0.36, 1), padding 0.26s ease;
 }
-.sidebar-head { display: flex; justify-content: flex-end; align-items: center; margin-bottom: 4px; }
+.sidebar-head { display: none; }
 .sidebar-toggle-btn {
   width: 30px; height: 26px; display: inline-flex; align-items: center; justify-content: center;
   border-radius: 4px; background: #191d28; border: 1px solid var(--border-hi); color: var(--gold);
@@ -241,7 +269,6 @@ body.task-focus-open .workspace-body {
 body.sidebar-collapsed .sidebar {
   width: 60px; min-width: 60px; padding: 10px 7px 12px; overflow: visible;
 }
-body.sidebar-collapsed .sidebar-head { justify-content: center; }
 body.sidebar-collapsed .nav-group-label {
   opacity: 0; height: 1px; margin: 6px 4px; background: var(--border); padding: 0;
 }
@@ -494,7 +521,7 @@ canvas { width: 100%; background: var(--bg-well); border: 1px solid var(--border
 
 /* Floating Toast Notifications */
 .toast-stack {
-  position: fixed; top: 70px; right: 18px; z-index: 1220;
+  position: fixed; top: 54px; right: 18px; z-index: 1220;
   display: flex; flex-direction: column; gap: 8px; width: 340px; pointer-events: none;
 }
 .toast-item {

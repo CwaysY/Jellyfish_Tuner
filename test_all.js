@@ -1398,6 +1398,8 @@ async function main() {
   assert(cssV12.includes(".banner.ok") && cssV12.includes("border-collapse: separate"), "styles.css must style .banner.ok and separate table borders for sticky header alignment");
   assert(idxV12.includes("toolchain-table-box"), "index.html toolchain modal must use toolchain-table-box class");
   assert(idxV12.includes('id="brandJellyLogo"') && cssV12.includes("@keyframes brandJellyWiggle") && appV12.includes("brandJellyWiggleTimer"), "brand jellyfish double-click wiggle animation must be wired");
+  assert(idxV12.includes('id="winControls"') && idxV12.includes('id="btnTopSidebarToggle"') && appV12.includes("initFramelessWindowControls"), "unified Antigravity-style topbar & frameless controls must exist");
+  assert(fs.existsSync(path.join(ROOT, "MINIMAL_SYSTEM_GUIDE.md")), "MINIMAL_SYSTEM_GUIDE.md must exist at repo root");
   const calSrc = fs.readFileSync(path.join(ROOT, "backend/calibrator.js"), "utf8");
   assert(calSrc.includes("elapsedMs: now - sweepStartMs") && calSrc.includes("targetZ: Number(cmdZ.toFixed(3))"), "calibrator.js progress events must include elapsedMs & live telemetry metric");
   console.log("  OK smiling icon assets, dual-mode Youth/Full UI, collapsible sidebar, Task Focus HUD, ocean effect & DPI launcher checks");

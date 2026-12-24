@@ -137,8 +137,8 @@
     </div>
   </div>
   <div id="app" class="app-shell">
-    <!-- Top Armoury Command Bar -->
-    <header class="topbar">
+    <!-- Unified Frameless Antigravity-Style Command Bar -->
+    <header class="topbar" id="appTopbar">
       <div class="brand">
         <div class="brand-logo" id="brandJellyLogo" title="双击水母摇摆一下~" aria-hidden="true">
           <svg viewBox="0 0 64 64" width="36" height="36">
@@ -188,10 +188,20 @@
             </g>
           </svg>
         </div>
+        <button type="button" id="btnTopSidebarToggle" class="win-icon-btn top-sidebar-btn" title="折叠/展开侧栏 (Ctrl+B)" aria-label="Toggle Sidebar">
+          <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2.2" y="2.8" width="13.6" height="12.4" rx="2"></rect>
+            <line x1="6.4" y1="2.8" x2="6.4" y2="15.2"></line>
+          </svg>
+        </button>
         <div class="brand-text">
-          <div class="brand-title">JELLYFISH TUNER</div>
-          <div class="brand-sub" id="brandSubDefault">SUSPENSION &amp; GIMBAL CALIBRATION SUITE</div>
-          <div class="brand-mode-badge" id="brandModeBadge" data-i18n="mode.badge_youth">青春版 · 精简监视</div>
+          <div class="brand-crumb">
+            <span class="brand-title">Jellyfish Tuner</span>
+            <span class="brand-slash">/</span>
+            <span class="brand-board" id="topbarBoardCrumb">GIMBAL</span>
+            <span class="brand-mode-badge" id="brandModeBadge" data-i18n="mode.badge_youth">青春版</span>
+          </div>
+          <div class="brand-sub" id="brandSubDefault">SUSPENSION &amp; GIMBAL</div>
         </div>
       </div>
 
@@ -231,11 +241,23 @@
         <span id="badgeMode" class="pill pill-dim">MODE: --</span>
         <span id="badgeImu" class="pill pill-dim" data-i18n="top.imu_off" data-i18n-title="top.imu_title" title="云台外置 DM-IMU-L1 状态">IMU: --</span>
         <button id="btnOpenSettings" class="btn icon-btn btn-ghost settings-icon-btn" data-i18n-title="top.settings_title" title="设置：切换中英文 / 字体大小 / 系统字体" aria-label="Settings">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
         </button>
+        <div class="win-controls" id="winControls" aria-label="Window Controls">
+          <span class="win-divider" aria-hidden="true"></span>
+          <button type="button" id="btnWinMin" class="win-ctl-btn" title="最小化" aria-label="Minimize">
+            <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.2"><line x1="1.5" y1="6" x2="10.5" y2="6"/></svg>
+          </button>
+          <button type="button" id="btnWinMax" class="win-ctl-btn" title="最大化 / 还原" aria-label="Maximize or Restore">
+            <svg id="winMaxIcon" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.15"><rect x="1.8" y="1.8" width="8.4" height="8.4" rx="1"/></svg>
+          </button>
+          <button type="button" id="btnWinClose" class="win-ctl-btn win-close-btn" title="关闭" aria-label="Close">
+            <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><line x1="2.2" y1="2.2" x2="9.8" y2="9.8"/><line x1="9.8" y1="2.2" x2="2.2" y2="9.8"/></svg>
+          </button>
+        </div>
       </div>
     </header>
 

@@ -1,0 +1,1 @@
+﻿Microsoft.Web.WebView2 1.0.4402.50 (official NuGet redistributables: Core/WinForms net4x + win-x64 WebView2Loader.dll)

@@ -25,13 +25,23 @@ try {
     $iconFile = Join-Path $RootDir "bin\jellyfish.ico"
     $bridgeCs = Join-Path $RootDir "bin\serial_bridge.cs"
     $bridgeExe = Join-Path $RootDir "bin\serial_bridge.exe"
+    $wv2Dir = Join-Path $RootDir "bin\webview2"
+    $wv2Core = Join-Path $wv2Dir "Microsoft.Web.WebView2.Core.dll"
+    $wv2Wf = Join-Path $wv2Dir "Microsoft.Web.WebView2.WinForms.dll"
+    $wv2Loader = Join-Path $wv2Dir "WebView2Loader.dll"
     if (-not (Test-Path $launcherCs)) { throw "Source file not found: $launcherCs" }
     if (-not (Test-Path $bridgeCs)) { throw "Source file not found: $bridgeCs" }
 
     Write-BuildLog "[build_exe] Compiling JellyfishTuner.exe..."
-    $cscArgs = @("/nologo", "/optimize+", "/target:winexe", "/out:$launcherExe")
+    $cscArgs = @("/nologo", "/optimize+", "/platform:x64", "/target:winexe", "/out:$launcherExe")
     if (Test-Path $iconFile) { $cscArgs += "/win32icon:$iconFile" }
-    $cscArgs += @($launcherCs, "/r:System.Windows.Forms.dll", "/r:System.Management.dll")
+    $cscArgs += @($launcherCs, "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", "/r:System.Management.dll")
+    if ((Test-Path $wv2Core) -and (Test-Path $wv2Wf) -and (Test-Path $wv2Loader)) {
+        Write-BuildLog "[build_exe] Enabling WebView2 frameless window host..."
+        $cscArgs += @("/define:HAS_WEBVIEW2", "/r:$wv2Core", "/r:$wv2Wf")
+    } else {
+        Write-BuildLog "[build_exe] WebView2 DLLs not found; building Edge --app fallback host."
+    }
     $buildOut = & $csc @cscArgs 2>&1
     $buildRc = $LASTEXITCODE
     foreach ($line in $buildOut) { if ($null -ne $line) { Write-BuildLog ([string]$line) } }

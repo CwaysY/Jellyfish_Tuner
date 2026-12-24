@@ -1362,6 +1362,7 @@ function renderStatus(st) {
   renderScopePicker();
   renderPitchLimitCompare();
   const activeBoard = (st.connected && st.mcuIdentity?.boardName) ? st.mcuIdentity.boardName : state.board;
+  if ($("topbarBoardCrumb")) $("topbarBoardCrumb").textContent = activeBoard || state.board;
   renderCalibBoardVisibility(activeBoard);
   updateImuTopBadge(activeBoard, state.telem?.dmImu || null, Boolean(st.connected && state.telem));
   renderYouthDashboard();
@@ -5009,6 +5010,52 @@ $("brandJellyLogo")?.addEventListener("dblclick", () => {
     brandJellyWiggleTimer = 0;
   }, 1180);
 });
+function initFramelessWindowControls() {
+  const isFrameless = Boolean(window.__JFT_FRAMELESS_HOST__ && window.chrome?.webview?.postMessage);
+  document.body.classList.toggle("is-frameless-host", isFrameless);
+  if (!isFrameless) return;
+
+  const post = (msg) => {
+    try { window.chrome.webview.postMessage(msg); } catch {}
+  };
+  const setMaxIcon = (maximized) => {
+    const icon = $("winMaxIcon");
+    if (!icon) return;
+    icon.innerHTML = maximized
+      ? '<rect x="1.6" y="3.2" width="7.0" height="7.0" rx="0.8"/><path d="M3.4 3.2V2.2a0.8 0.8 0 0 1 0.8-0.8h5.6a0.8 0.8 0 0 1 0.8 0.8v5.6a0.8 0.8 0 0 1-0.8 0.8h-1.2"/>'
+      : '<rect x="1.8" y="1.8" width="8.4" height="8.4" rx="1"/>';
+  };
+
+  window.chrome.webview.addEventListener("message", (ev) => {
+    let data = ev.data;
+    if (typeof data === "string") {
+      try { data = JSON.parse(data); } catch { return; }
+    }
+    if (data && data.type === "winState") {
+      setMaxIcon(Boolean(data.maximized));
+    }
+  });
+  post("win:queryState");
+
+  $("btnWinMin")?.addEventListener("click", () => post("win:minimize"));
+  $("btnWinMax")?.addEventListener("click", () => post("win:toggleMaximize"));
+  $("btnWinClose")?.addEventListener("click", () => post("win:close"));
+
+  const topbar = $("appTopbar");
+  const isInteractive = (el) => Boolean(el?.closest("button, select, input, textarea, a, label, .seg-switch, .brand-logo, .pill"));
+  topbar?.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || isInteractive(e.target)) return;
+    post("win:drag");
+  });
+  topbar?.addEventListener("dblclick", (e) => {
+    if (isInteractive(e.target)) return;
+    post("win:toggleMaximize");
+  });
+}
+
+$("btnTopSidebarToggle")?.addEventListener("click", () => {
+  setSidebarCollapsed(!state.sidebarCollapsed, { save: true });
+});
 $("btnToggleSidebar")?.addEventListener("click", () => {
   setSidebarCollapsed(!state.sidebarCollapsed, { save: true });
 });
@@ -5052,6 +5099,7 @@ $("btnResetSettings")?.addEventListener("click", () => {
 
 (async function init() {
   try {
+    initFramelessWindowControls();
     applyI18nToDom();
     initSystemFonts();
     initDisplayAndModeControls();
