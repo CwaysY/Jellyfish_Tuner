@@ -25,10 +25,149 @@ namespace JellyfishSetup
     {
         [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr v);
         [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] public static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+        [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);
+        [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr hObj);
+
+        public const int WM_NCLBUTTONDOWN = 0xA1;
+        public const int HTCAPTION = 0x2;
+
         public static void Enable()
         {
             try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch { }
             try { SetProcessDPIAware(); } catch { }
+        }
+
+        public static void ApplyDarkRoundedFrame(Form form)
+        {
+            try
+            {
+                int dark = 1;
+                DwmSetWindowAttribute(form.Handle, 20, ref dark, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+                int pref = 2; // DWMWCP_ROUND
+                int hr = DwmSetWindowAttribute(form.Handle, 33, ref pref, sizeof(int));
+                int borderColor = ColorTranslator.ToWin32(Color.FromArgb(46, 56, 77));
+                DwmSetWindowAttribute(form.Handle, 34, ref borderColor, sizeof(int));
+                if (hr == 0) return;
+            }
+            catch { }
+            // Win10 fallback: soft rounded region
+            try
+            {
+                IntPtr rgn = CreateRoundRectRgn(0, 0, form.Width + 1, form.Height + 1, 14, 14);
+                form.Region = Region.FromHrgn(rgn);
+                DeleteObject(rgn);
+            }
+            catch { }
+        }
+    }
+
+    // Modern rounded dark / gold button
+    internal sealed class ModernButton : Button
+    {
+        private bool _hover;
+        private bool _press;
+        public bool IsPrimary { get; set; }
+        public Color FillNormal { get; set; }
+        public Color FillHover { get; set; }
+        public Color StrokeColor { get; set; }
+        public int CornerRadius { get; set; }
+
+        public ModernButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.Hand;
+            CornerRadius = 6;
+            FillNormal = Color.FromArgb(24, 29, 41);
+            FillHover = Color.FromArgb(35, 42, 58);
+            StrokeColor = Color.FromArgb(52, 63, 84);
+            ForeColor = Color.White;
+            MouseEnter += delegate { _hover = true; Invalidate(); };
+            MouseLeave += delegate { _hover = false; _press = false; Invalidate(); };
+            MouseDown += delegate { _press = true; Invalidate(); };
+            MouseUp += delegate { _press = false; Invalidate(); };
+        }
+
+        private static GraphicsPath RoundRect(RectangleF r, float radius)
+        {
+            float d = Math.Min(radius * 2f, Math.Min(r.Width, r.Height));
+            var p = new GraphicsPath();
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent != null ? Parent.BackColor : Color.FromArgb(11, 13, 19));
+            var r = new RectangleF(0.5f, 0.5f, Width - 2f, Height - 2f);
+            using (var path = RoundRect(r, CornerRadius))
+            {
+                if (!Enabled)
+                {
+                    using (var b = new SolidBrush(Color.FromArgb(20, 24, 33))) g.FillPath(b, path);
+                    using (var pen = new Pen(Color.FromArgb(38, 45, 60), 1f)) g.DrawPath(pen, path);
+                }
+                else if (IsPrimary)
+                {
+                    Color c1 = _press ? Color.FromArgb(158, 108, 28) : _hover ? Color.FromArgb(228, 168, 66) : Color.FromArgb(206, 148, 52);
+                    Color c2 = _press ? Color.FromArgb(120, 80, 18) : _hover ? Color.FromArgb(172, 118, 30) : Color.FromArgb(148, 98, 24);
+                    using (var br = new LinearGradientBrush(r, c1, c2, LinearGradientMode.Vertical)) g.FillPath(br, path);
+                    using (var pen = new Pen(_hover ? Color.FromArgb(250, 204, 21) : Color.FromArgb(226, 174, 52), 1f)) g.DrawPath(pen, path);
+                }
+                else
+                {
+                    using (var br = new SolidBrush(_press ? Color.FromArgb(18, 22, 32) : _hover ? FillHover : FillNormal)) g.FillPath(br, path);
+                    using (var pen = new Pen(_hover ? Color.FromArgb(214, 160, 75) : StrokeColor, 1f)) g.DrawPath(pen, path);
+                }
+            }
+            TextRenderer.DrawText(
+                g, Text, Font, ClientRectangle,
+                Enabled ? ForeColor : Color.FromArgb(100, 112, 132),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
+            );
+        }
+    }
+
+    // Modern dark rounded card panel
+    internal sealed class RoundedCard : Panel
+    {
+        public Color FillColor { get; set; }
+        public Color BorderColor { get; set; }
+        public int CornerRadius { get; set; }
+
+        public RoundedCard()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            FillColor = Color.FromArgb(19, 23, 33);
+            BorderColor = Color.FromArgb(39, 47, 64);
+            CornerRadius = 8;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent != null ? Parent.BackColor : Color.FromArgb(11, 13, 19));
+            float d = CornerRadius * 2f;
+            var r = new RectangleF(0.5f, 0.5f, Width - 2f, Height - 2f);
+            using (var p = new GraphicsPath())
+            {
+                p.AddArc(r.X, r.Y, d, d, 180, 90);
+                p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                p.CloseFigure();
+                using (var br = new SolidBrush(FillColor)) g.FillPath(br, p);
+                using (var pen = new Pen(BorderColor, 1f)) g.DrawPath(pen, p);
+            }
         }
     }
 
@@ -673,57 +812,176 @@ namespace JellyfishSetup
         private readonly ModernProgressBar _progress;
         private readonly Label _lblPct;
         private readonly Label _lblStatus;
-        private readonly Button _btnInstall, _btnCancel, _btnBrowse;
+        private readonly ModernButton _btnInstall, _btnCancel, _btnBrowse;
         private CancellationTokenSource _cts;
         private bool _installing;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ClassStyle |= 0x00020000; // CS_DROPSHADOW
+                return cp;
+            }
+        }
+
+        private void DragWindowOnMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                NativeDpi.ReleaseCapture();
+                NativeDpi.SendMessage(Handle, NativeDpi.WM_NCLBUTTONDOWN, NativeDpi.HTCAPTION, 0);
+            }
+        }
+
+        private void MakeTitleWinBtn(Panel bar, int left, string glyph, bool isClose, EventHandler onClick)
+        {
+            var btn = new Label
+            {
+                Left = left, Top = 2, Width = 40, Height = 34,
+                Text = glyph, TextAlign = ContentAlignment.MiddleCenter,
+                Font = new Font("Segoe UI", isClose ? 11f : 10f),
+                ForeColor = Color.FromArgb(165, 178, 198),
+                BackColor = Color.Transparent, Cursor = Cursors.Hand
+            };
+            btn.MouseEnter += delegate
+            {
+                btn.BackColor = isClose ? Color.FromArgb(225, 29, 46) : Color.FromArgb(30, 36, 50);
+                btn.ForeColor = Color.White;
+            };
+            btn.MouseLeave += delegate
+            {
+                btn.BackColor = Color.Transparent;
+                btn.ForeColor = Color.FromArgb(165, 178, 198);
+            };
+            btn.Click += onClick;
+            bar.Controls.Add(btn);
+        }
 
         public SetupForm()
         {
             Text = "Jellyfish Tuner 安装与启动配置";
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
+            FormBorderStyle = FormBorderStyle.None;
+            DoubleBuffered = true;
             ShowIcon = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(580, 526);
-            BackColor = Color.FromArgb(11, 12, 16);
+            ClientSize = new Size(600, 560);
+            BackColor = Color.FromArgb(11, 13, 19);
             ForeColor = Color.FromArgb(241, 245, 249);
             Font = new Font("Microsoft YaHei UI", 9.5f);
+            Load += delegate { NativeDpi.ApplyDarkRoundedFrame(this); };
+            Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (var pen = new Pen(Color.FromArgb(42, 51, 70), 1))
+                {
+                    e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                }
+            };
+
             Icon appIcon = null;
             try { appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-            Color cardBg = Color.FromArgb(20, 23, 31);
-            Color border = Color.FromArgb(46, 54, 72);
+            Color cardBg = Color.FromArgb(19, 23, 33);
+            Color border = Color.FromArgb(39, 47, 64);
             Color gold = Color.FromArgb(214, 160, 75);
-            Color dim = Color.FromArgb(161, 173, 192);
+            Color dim = Color.FromArgb(156, 169, 190);
 
-            var hdr = new Panel { Left = 0, Top = 0, Width = 580, Height = 72, BackColor = Color.FromArgb(16, 18, 26) };
-            var accent = new Panel { Left = 0, Top = 70, Width = 580, Height = 2, BackColor = gold };
-            var pic = new PictureBox { Left = 20, Top = 14, Width = 44, Height = 44, SizeMode = PictureBoxSizeMode.Zoom };
-            try { if (appIcon != null) pic.Image = appIcon.ToBitmap(); } catch { }
-            var title = new Label { Left = 76, Top = 14, AutoSize = true, Text = "Jellyfish Tuner 安装向导", Font = new Font("Microsoft YaHei UI", 13.5f, FontStyle.Bold), ForeColor = Color.White };
+            // Top integrated dark frameless bar (36px) with BMW/Jellyfish 2px hairline
+            var topBar = new Panel { Left = 0, Top = 0, Width = 600, Height = 36, BackColor = Color.FromArgb(13, 16, 24) };
+            topBar.MouseDown += DragWindowOnMouseDown;
+            topBar.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (var br = new LinearGradientBrush(new Rectangle(0, 0, topBar.Width, 2), Color.FromArgb(0, 154, 218), Color.FromArgb(255, 30, 56), LinearGradientMode.Horizontal))
+                {
+                    br.InterpolationColors = new ColorBlend
+                    {
+                        Colors = new[] { Color.FromArgb(0, 154, 218), Color.FromArgb(214, 160, 75), Color.FromArgb(255, 30, 56) },
+                        Positions = new[] { 0f, 0.52f, 1f }
+                    };
+                    e.Graphics.FillRectangle(br, 0, 0, topBar.Width, 2);
+                }
+                using (var sep = new Pen(Color.FromArgb(28, 34, 48), 1)) e.Graphics.DrawLine(sep, 0, topBar.Height - 1, topBar.Width, topBar.Height - 1);
+            };
+            var lblWinTitle = new Label
+            {
+                Left = 16, Top = 9, AutoSize = true, Text = "JELLYFISH TUNER  ·  SETUP",
+                Font = new Font("Segoe UI", 8.2f, FontStyle.Bold), ForeColor = Color.FromArgb(140, 155, 178),
+                BackColor = Color.Transparent
+            };
+            lblWinTitle.MouseDown += DragWindowOnMouseDown;
+            var lblVer = new Label
+            {
+                Left = 198, Top = 9, AutoSize = true, Text = "v0.7.5",
+                Font = new Font("Consolas", 8f, FontStyle.Bold), ForeColor = gold,
+                BackColor = Color.FromArgb(36, 30, 22), Padding = new Padding(4, 1, 4, 1)
+            };
+            lblVer.MouseDown += DragWindowOnMouseDown;
+            topBar.Controls.AddRange(new Control[] { lblWinTitle, lblVer });
+            MakeTitleWinBtn(topBar, 518, "—", false, delegate { WindowState = FormWindowState.Minimized; });
+            MakeTitleWinBtn(topBar, 558, "×", true, delegate
+            {
+                if (_installing && _cts != null) _cts.Cancel();
+                Close();
+            });
+            Controls.Add(topBar);
+
+            // Hero banner with crisp embedded PNG smiling jellyfish (zero WinForms ICO alpha glitch)
+            Image heroLogo = null;
+            try
+            {
+                using (var s = typeof(SetupForm).Assembly.GetManifestResourceStream("jellyfish.png"))
+                {
+                    if (s != null) using (var tmpImg = Image.FromStream(s)) { heroLogo = new Bitmap(tmpImg); }
+                }
+            }
+            catch { }
+            if (heroLogo == null && appIcon != null) { try { heroLogo = appIcon.ToBitmap(); } catch { } }
+
+            var hdr = new Panel { Left = 0, Top = 36, Width = 600, Height = 76, BackColor = Color.FromArgb(16, 19, 29) };
+            hdr.MouseDown += DragWindowOnMouseDown;
+            hdr.Paint += delegate(object s, PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                using (var br = new LinearGradientBrush(hdr.ClientRectangle, Color.FromArgb(20, 24, 37), Color.FromArgb(13, 16, 24), LinearGradientMode.Horizontal))
+                {
+                    g.FillRectangle(br, hdr.ClientRectangle);
+                }
+                if (heroLogo != null)
+                {
+                    g.DrawImage(heroLogo, 24, 14, 48, 48);
+                }
+                using (var sep = new Pen(Color.FromArgb(36, 44, 62), 1)) g.DrawLine(sep, 0, hdr.Height - 1, hdr.Width, hdr.Height - 1);
+            };
+            var title = new Label { Left = 86, Top = 14, AutoSize = true, Text = "Jellyfish Tuner 安装向导", Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Bold), ForeColor = Color.White, BackColor = Color.Transparent };
+            title.MouseDown += DragWindowOnMouseDown;
             string localZip = InstallerCore.FindLocalPayloadZip();
             var sub = new Label
             {
-                Left = 77, Top = 42, AutoSize = true, ForeColor = gold, Font = new Font("Microsoft YaHei UI", 8.5f),
+                Left = 87, Top = 45, AutoSize = true, ForeColor = gold, Font = new Font("Microsoft YaHei UI", 8.5f), BackColor = Color.Transparent,
                 Text = localZip != null ? "离线模式：将直接安装同目录 " + Path.GetFileName(localZip) : "在线模式：自动从 GitHub Releases 下载并安装最新版"
             };
-            hdr.Controls.AddRange(new Control[] { pic, title, sub, accent });
+            sub.MouseDown += DragWindowOnMouseDown;
+            hdr.Controls.AddRange(new Control[] { title, sub });
             Controls.Add(hdr);
 
-            // Install path
-            var lblDir = new Label { Left = 24, Top = 88, AutoSize = true, Text = "安装目录", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold) };
+            // Install path card
+            var lblDir = new Label { Left = 26, Top = 126, AutoSize = true, Text = "安装目录", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9.2f, FontStyle.Bold) };
+            var dirWrap = new RoundedCard { Left = 24, Top = 150, Width = 454, Height = 32, FillColor = Color.FromArgb(13, 16, 23), BorderColor = Color.FromArgb(46, 56, 77), CornerRadius = 6 };
             _txtDir = new TextBox
             {
-                Left = 24, Top = 112, Width = 444, Height = 28,
-                BackColor = Color.FromArgb(13, 15, 20), ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle,
+                Left = 10, Top = 7, Width = 434, Height = 20, BorderStyle = BorderStyle.None,
+                BackColor = Color.FromArgb(13, 16, 23), ForeColor = Color.White, Font = new Font("Consolas", 9.2f),
                 Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JellyfishTuner")
             };
-            _btnBrowse = new Button
+            dirWrap.Controls.Add(_txtDir);
+            _btnBrowse = new ModernButton
             {
-                Left = 476, Top = 111, Width = 80, Height = 27, Text = "浏览…",
-                FlatStyle = FlatStyle.Flat, BackColor = cardBg, ForeColor = Color.White
+                Left = 486, Top = 150, Width = 90, Height = 32, Text = "浏览…",
+                Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold)
             };
-            _btnBrowse.FlatAppearance.BorderColor = border;
             _btnBrowse.Click += delegate
             {
                 using (var dlg = new FolderBrowserDialog { Description = "选择父目录（将自动在其中新建 JellyfishTuner 子文件夹）", SelectedPath = _txtDir.Text })
@@ -736,7 +994,7 @@ namespace JellyfishSetup
             };
             _lblDirHint = new Label
             {
-                Left = 24, Top = 141, Width = 532, Height = 16, ForeColor = dim, Font = new Font("Microsoft YaHei UI", 8f),
+                Left = 26, Top = 186, Width = 550, Height = 16, ForeColor = dim, Font = new Font("Microsoft YaHei UI", 8f),
                 Text = "选择任意目录时将自动新建 JellyfishTuner 子文件夹，防止文件散落。"
             };
             _txtDir.TextChanged += delegate
@@ -744,51 +1002,49 @@ namespace JellyfishSetup
                 string norm = InstallerCore.NormalizeInstallDir(_txtDir.Text);
                 if (!string.IsNullOrEmpty(norm)) _lblDirHint.Text = "实际安装位置：" + norm + "（自动防止文件散落）";
             };
-            Controls.AddRange(new Control[] { lblDir, _txtDir, _btnBrowse, _lblDirHint });
+            Controls.AddRange(new Control[] { lblDir, dirWrap, _btnBrowse, _lblDirHint });
 
             // Group 1: Default Launch Mode
-            var grpMode = MakeCard(24, 166, 532, 66, cardBg, border);
-            grpMode.Controls.Add(new Label { Left = 14, Top = 9, AutoSize = true, Text = "1. 默认启动版本（上位机顶栏可临时切换，设置中可修改默认项）", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold) });
-            _rbFull = new RadioButton { Left = 16, Top = 35, AutoSize = true, Text = "完整版 (Full · 烧录 / 标定 / 示波器 / Git)", Checked = true, ForeColor = Color.White };
-            _rbYouth = new RadioButton { Left = 310, Top = 35, AutoSize = true, Text = "青春版 (Lite · 仅电机与通信)", ForeColor = Color.White };
+            var grpMode = MakeCard(24, 210, 552, 66, cardBg, border);
+            grpMode.Controls.Add(new Label { Left = 16, Top = 10, AutoSize = true, Text = "1. 默认启动版本（上位机顶栏可临时切换，设置中可修改默认项）", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold), BackColor = Color.Transparent });
+            _rbFull = new RadioButton { Left = 18, Top = 36, AutoSize = true, Text = "完整版 (Full · 烧录 / 标定 / 示波器 / Git)", Checked = true, ForeColor = Color.White, BackColor = Color.Transparent };
+            _rbYouth = new RadioButton { Left = 318, Top = 36, AutoSize = true, Text = "青春版 (Lite · 仅电机与通信)", ForeColor = Color.White, BackColor = Color.Transparent };
             grpMode.Controls.AddRange(new Control[] { _rbFull, _rbYouth });
             Controls.Add(grpMode);
 
             // Group 2: Language
-            var grpLang = MakeCard(24, 242, 532, 62, cardBg, border);
-            grpLang.Controls.Add(new Label { Left = 14, Top = 8, AutoSize = true, Text = "2. 界面语言", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold) });
-            _rbZh = new RadioButton { Left = 16, Top = 32, AutoSize = true, Text = "简体中文（默认）", Checked = true, ForeColor = Color.White };
-            _rbEn = new RadioButton { Left = 220, Top = 32, AutoSize = true, Text = "English", ForeColor = Color.White };
+            var grpLang = MakeCard(24, 286, 552, 62, cardBg, border);
+            grpLang.Controls.Add(new Label { Left = 16, Top = 9, AutoSize = true, Text = "2. 界面语言", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold), BackColor = Color.Transparent });
+            _rbZh = new RadioButton { Left = 18, Top = 33, AutoSize = true, Text = "简体中文（默认）", Checked = true, ForeColor = Color.White, BackColor = Color.Transparent };
+            _rbEn = new RadioButton { Left = 224, Top = 33, AutoSize = true, Text = "English", ForeColor = Color.White, BackColor = Color.Transparent };
             grpLang.Controls.AddRange(new Control[] { _rbZh, _rbEn });
             Controls.Add(grpLang);
 
             // Group 3: GitHub login
-            var grpGh = MakeCard(24, 314, 532, 64, cardBg, border);
-            grpGh.Controls.Add(new Label { Left = 14, Top = 8, AutoSize = true, Text = "3. GitHub 登录（可选）", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold) });
-            _rbGhSkip = new RadioButton { Left = 16, Top = 33, AutoSize = true, Text = "跳过登录（推荐机械/硬件同学）", Checked = true, ForeColor = Color.White };
-            _rbGhLogin = new RadioButton { Left = 285, Top = 33, AutoSize = true, Text = "首次打开前往登录 GitHub", ForeColor = Color.White };
+            var grpGh = MakeCard(24, 358, 552, 64, cardBg, border);
+            grpGh.Controls.Add(new Label { Left = 16, Top = 9, AutoSize = true, Text = "3. GitHub 登录（可选）", ForeColor = gold, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold), BackColor = Color.Transparent });
+            _rbGhSkip = new RadioButton { Left = 18, Top = 34, AutoSize = true, Text = "跳过登录（推荐机械/硬件同学）", Checked = true, ForeColor = Color.White, BackColor = Color.Transparent };
+            _rbGhLogin = new RadioButton { Left = 296, Top = 34, AutoSize = true, Text = "首次打开前往登录 GitHub", ForeColor = Color.White, BackColor = Color.Transparent };
             grpGh.Controls.AddRange(new Control[] { _rbGhSkip, _rbGhLogin });
             Controls.Add(grpGh);
 
-            _chkShortcut = new CheckBox { Left = 26, Top = 390, AutoSize = true, Text = "创建桌面快捷方式", Checked = true, ForeColor = dim };
-            _chkLaunch = new CheckBox { Left = 200, Top = 390, AutoSize = true, Text = "安装完成后立即启动 Jellyfish Tuner", Checked = true, ForeColor = dim };
+            _chkShortcut = new CheckBox { Left = 26, Top = 434, AutoSize = true, Text = "创建桌面快捷方式", Checked = true, ForeColor = dim };
+            _chkLaunch = new CheckBox { Left = 200, Top = 434, AutoSize = true, Text = "安装完成后立即启动 Jellyfish Tuner", Checked = true, ForeColor = dim };
             Controls.AddRange(new Control[] { _chkShortcut, _chkLaunch });
 
-            _lblStatus = new Label { Left = 24, Top = 420, Width = 474, Height = 20, Text = "准备就绪，点击「立即安装」开始。", ForeColor = dim, Font = new Font("Microsoft YaHei UI", 8.5f), AutoEllipsis = true };
-            _lblPct = new Label { Left = 500, Top = 419, Width = 56, Height = 20, Text = "0%", TextAlign = ContentAlignment.MiddleRight, ForeColor = gold, Font = new Font("Consolas", 9.5f, FontStyle.Bold) };
-            _progress = new ModernProgressBar { Left = 24, Top = 445, Width = 532, Height = 14, Value = 0, Indeterminate = false };
+            _lblStatus = new Label { Left = 26, Top = 462, Width = 486, Height = 20, Text = "准备就绪，点击「立即安装」开始。", ForeColor = dim, Font = new Font("Microsoft YaHei UI", 8.5f), AutoEllipsis = true };
+            _lblPct = new Label { Left = 516, Top = 461, Width = 60, Height = 20, Text = "0%", TextAlign = ContentAlignment.MiddleRight, ForeColor = gold, Font = new Font("Consolas", 9.5f, FontStyle.Bold) };
+            _progress = new ModernProgressBar { Left = 24, Top = 487, Width = 552, Height = 14, Value = 0, Indeterminate = false };
             Controls.AddRange(new Control[] { _lblStatus, _lblPct, _progress });
 
-            _btnCancel = new Button { Left = 358, Top = 476, Width = 92, Height = 32, Text = "取消", FlatStyle = FlatStyle.Flat, BackColor = cardBg, ForeColor = Color.White };
-            _btnCancel.FlatAppearance.BorderColor = border;
+            _btnCancel = new ModernButton { Left = 368, Top = 514, Width = 96, Height = 34, Text = "取消", Font = new Font("Microsoft YaHei UI", 9.2f) };
             _btnCancel.Click += delegate
             {
                 if (_installing && _cts != null) { _cts.Cancel(); _lblStatus.Text = "正在取消..."; }
                 else Close();
             };
 
-            _btnInstall = new Button { Left = 460, Top = 476, Width = 96, Height = 32, Text = "立即安装", FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(184, 131, 50), ForeColor = Color.White, Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold) };
-            _btnInstall.FlatAppearance.BorderColor = Color.FromArgb(234, 179, 8);
+            _btnInstall = new ModernButton { Left = 474, Top = 514, Width = 102, Height = 34, Text = "立即安装", IsPrimary = true, Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold) };
             _btnInstall.Click += async delegate { await StartInstallAsync(); };
             Controls.AddRange(new Control[] { _btnCancel, _btnInstall });
         }
@@ -803,15 +1059,7 @@ namespace JellyfishSetup
 
         private static Panel MakeCard(int x, int y, int w, int h, Color bg, Color border)
         {
-            var p = new Panel { Left = x, Top = y, Width = w, Height = h, BackColor = bg };
-            p.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (var pen = new Pen(border, 1))
-                {
-                    e.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1);
-                }
-            };
-            return p;
+            return new RoundedCard { Left = x, Top = y, Width = w, Height = h, FillColor = bg, BorderColor = border, CornerRadius = 8 };
         }
 
         private async Task StartInstallAsync()

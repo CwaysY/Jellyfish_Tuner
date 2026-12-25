@@ -56,10 +56,12 @@ try {
 
     $setupCs = Join-Path $RootDir "bin\setup_wizard.cs"
     $setupExe = Join-Path $RootDir "JellyfishTuner-Setup.exe"
+    $logoPng = Join-Path $RootDir "frontend\favicon.png"
     if ($IncludeSetup -and (Test-Path $setupCs)) {
         Write-BuildLog "[build_exe] Compiling JellyfishTuner-Setup.exe..."
         $setupArgs = @("/nologo", "/optimize+", "/target:winexe", "/out:$setupExe")
         if (Test-Path $iconFile) { $setupArgs += "/win32icon:$iconFile" }
+        if (Test-Path $logoPng) { $setupArgs += "/resource:$logoPng,jellyfish.png" }
         $setupArgs += @(
             $setupCs,
             "/r:System.Windows.Forms.dll",
