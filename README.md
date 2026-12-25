@@ -77,6 +77,12 @@ node test_all.js
 
 验证内容包括：前后端 JS 语法检查、真实底盘/云台 ELF 自动扫描与误判过滤、无 ARM 工具链时的缓存回退校验、`DM`/`DJI`/`Generic` 电机与 IMU 帧率快照构建、以及 `JellyCore` 与保留完整版 API 的 HTTP/RPC 冒烟测试。
 
+---
+
+## 六、开发建议
+
+每次上传源代码时同步上传最新固件，以供后续更新使用。
+
 ## License
 
 本项目采用 [MIT License](LICENSE) 开源（固件相关第三方组件按其各自许可证执行）。
