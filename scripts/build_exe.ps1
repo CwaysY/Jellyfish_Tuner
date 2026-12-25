@@ -1,5 +1,6 @@
 param(
-    [string]$RootDir = (Split-Path -Parent $PSScriptRoot)
+    [string]$RootDir = (Split-Path -Parent $PSScriptRoot),
+    [switch]$IncludeSetup
 )
 $ErrorActionPreference = "Stop"
 
@@ -55,7 +56,7 @@ try {
 
     $setupCs = Join-Path $RootDir "bin\setup_wizard.cs"
     $setupExe = Join-Path $RootDir "JellyfishTuner-Setup.exe"
-    if (Test-Path $setupCs) {
+    if ($IncludeSetup -and (Test-Path $setupCs)) {
         Write-BuildLog "[build_exe] Compiling JellyfishTuner-Setup.exe..."
         $setupArgs = @("/nologo", "/optimize+", "/target:winexe", "/out:$setupExe")
         if (Test-Path $iconFile) { $setupArgs += "/win32icon:$iconFile" }
