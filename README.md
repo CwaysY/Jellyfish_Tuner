@@ -1,7 +1,7 @@
 # JellyCore
 
 > **分支**：[`CwaysY/Jellyfish_Tuner` · `JellyCore`](https://github.com/CwaysY/Jellyfish_Tuner/tree/JellyCore)  
-> **当前版本**：`v0.1.0`（独立版本号序列，不沿用 `Jellyfish Tuner` 的 `0.7.x`）  
+> **当前版本**：`v0.1.1`（独立版本号序列，不沿用 `Jellyfish Tuner` 的 `0.7.x`）  
 > **定位**：面向全兵种（步兵 / 英雄 / 工程 / 无人机 / 飞镖 / 哨兵）的**可移植青春版 SWD 实时监视器**。
 
 只需要关注 **电机状态、外置 IMU 和通信检测**——**完全不懂前端、不懂 JavaScript 也能使用**。打开内置的「兵种配置向导」，选中你工程编译出的 `*.elf`，勾选真实电机与设备即可开始监视。
@@ -57,7 +57,7 @@ git clone -b JellyCore --single-branch https://github.com/CwaysY/Jellyfish_Tuner
 
 | 路径 | 说明 |
 | :--- | :--- |
-| `VERSION` | `JellyCore` 独立版本号（当前 `0.1.0`） |
+| `VERSION` | `JellyCore` 独立版本号（当前 `0.1.1`） |
 | `backend/core_engine.js` | Profile 驱动的青春版 SWD 监视内核（电机 / IMU / CAN ESR / 通信测试） |
 | `backend/profile_scanner.js` | ELF/DWARF 自动扫描、驱动池过滤、结构体字段映射与中文体检器 |
 | `backend/server.js` | HTTP + SSE + JSON-RPC 服务（默认走 `core_engine`，完整版 API 懒加载保留） |

@@ -161,7 +161,7 @@ async function testServerSmoke() {
     const st = await postRpc("status.get");
     assert.strictEqual(st.ok, true);
     assert.strictEqual(st.result.engineMode, "jellycore");
-    assert.strictEqual(st.result.coreVersion, "0.1.0");
+    assert.strictEqual(st.result.coreVersion, "0.1.1");
     assert.strictEqual(st.result.activeProfile.id, "sentry_chassis");
 
     const man = await postRpc("api.manifest");
