@@ -7,7 +7,7 @@ $ver = (Get-Content -LiteralPath (Join-Path $RootDir "VERSION") -Raw).Trim()
 if (-not $ver) { throw "VERSION is empty" }
 
 # Rebuild all binaries first so release artifacts match current source.
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RootDir "scripts\build_exe.ps1") -RootDir $RootDir
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RootDir "scripts\build_exe.ps1") -RootDir $RootDir -IncludeSetup
 if ($LASTEXITCODE -ne 0) { throw "build_exe.ps1 failed" }
 
 $prebuiltDir = Join-Path $RootDir "bin\prebuilt"
