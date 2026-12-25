@@ -183,9 +183,10 @@ function renderStatus(st) {
   }
   if ($("elfMetaPill")) {
     const ri = st.resolvedInfo;
+    const verTag = st.coreVersion ? `v${st.coreVersion} · ` : "";
     $("elfMetaPill").textContent = ri
-      ? `${ri.fwIdentity ? `${ri.fwIdentity.carName}/${ri.fwIdentity.boardName} @ ${ri.fwIdentity.time}` : `ELF ${ri.sha256.slice(0, 8)}`} (${ri.symbolCount} syms${ri.fromLegacyCache ? " · cache" : ""})`
-      : (prof ? (prof.elfExists ? tl("ELF 待解析", "ELF Pending") : tl("ELF 不存在", "ELF Missing")) : "--");
+      ? `${verTag}${ri.fwIdentity ? `${ri.fwIdentity.carName}/${ri.fwIdentity.boardName} @ ${ri.fwIdentity.time}` : `ELF ${ri.sha256.slice(0, 8)}`} (${ri.symbolCount} syms${ri.fromLegacyCache ? " · cache" : ""})`
+      : `${verTag}${prof ? (prof.elfExists ? tl("ELF 待解析", "ELF Pending") : tl("ELF 不存在", "ELF Missing")) : "--"}`;
   }
 
   if (st.identityMatch && !st.identityMatch.skipped && !st.identityMatch.ok) {

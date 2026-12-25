@@ -18,6 +18,9 @@ const {
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const PROFILES_DIR = path.join(ROOT_DIR, "profiles");
+const CORE_VERSION = (() => {
+  try { return fs.readFileSync(path.join(ROOT_DIR, "VERSION"), "utf8").trim(); } catch { return "0.1.0"; }
+})();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const DM_STATE_TEXT = {
@@ -443,6 +446,7 @@ class CoreEngine extends EventEmitter {
   getStatus() {
     return {
       engineMode: "jellycore",
+      coreVersion: CORE_VERSION,
       connected: this.connected,
       linkHealth: this.linkHealth,
       probes: this.cachedProbes,
