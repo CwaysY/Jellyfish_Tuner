@@ -450,7 +450,7 @@ async function main() {
   assert(testGaugeValToDeg(-60, 15, -75) > testGaugeValToDeg(0, 15, -75), "ch_q0 gauge must rotate clockwise as leg rises from 0 to -60 deg");
 
   // Verify i18n zh/en dictionaries have identical keys and browser helper loads cleanly
-  const i18nSrc = fs.readFileSync(path.join(ROOT, "frontend/i18n.js"), "utf8");
+  const i18nSrc = fs.readFileSync(path.join(ROOT, "frontend/i18n.js"), "utf8").replace(/\r\n/g, "\n");
   const zhBlock = i18nSrc.match(/\bzh:\s*\{([\s\S]*?)\n\s*\},\n\s*en:\s*\{/);
   const enBlock = i18nSrc.match(/\ben:\s*\{([\s\S]*?)\n\s*\},\n\s*\};/);
   assert(zhBlock && enBlock, "i18n.js must define zh and en dictionaries");

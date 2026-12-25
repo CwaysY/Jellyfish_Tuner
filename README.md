@@ -76,7 +76,7 @@
   - 底盘板：`data\firmware\chassis\basic_framework.elf`
   - 并更新 `data\firmware\manifest.json`（记录板型、SHA256、固件编译时间、保存时间等）；
   - 同时 `data\elf_cache\<sha前16位>.json` 会保存该 ELF 的预解析结果。
-- 当前仓库内置的两份 ELF：最近一次烧录的 **GIMBAL**（2026-12-15 19:44:34 构建）和为补齐缓存由当前源码构建的 **CHASSIS**（2026-12-15 22:42:15 构建）。
+- 当前仓库内置的两份 ELF：**CHASSIS**（2026-12-25 23:33:40 构建）和 **GIMBAL**（2026-12-25 22:56:47 构建），均由最新固件源码编译，并已生成对应预解析缓存。
 - 如果固件代码改了，请在开发机用上位机重新烧录一次对应板型，然后把更新后的 `data\firmware` 与 `data\elf_cache` 提交到 `Host_Win` 分支；其他同学下拉更新或重新下载压缩包即可观测新固件。
 - `data\firmware` 与 `data\elf_cache` 纳入 Git 跟踪；`data\config.json`、`data\_ready.json`、`data\edge_profile` 等仍为本机忽略文件。
 
