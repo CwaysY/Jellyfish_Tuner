@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "custom_robot_template",
+  "name": "通用兵种模板 (复制后在向导中选 ELF 自动生成)",
+  "description": "最小示例模板：只需在「兵种配置向导」中选中你的 *.elf 文件，即可自动识别电机、IMU 和通信链路并保存，无需手写 JSON。",
+  "board": "CUSTOM",
+  "targetCfg": "target/stm32f4x.cfg",
+  "elfPath": "",
+  "identityExpr": null,
+  "canEsr": {
+    "CAN1": 1073767448,
+    "CAN2": 1073768472
+  },
+  "canBuses": [
+    { "name": "hcan1", "bus": "CAN1" },
+    { "name": "hcan2", "bus": "CAN2" }
+  ],
+  "groups": [
+    { "id": "wheels", "labelZh": "底盘驱动电机", "labelEn": "Drive Motors" }
+  ],
+  "motors": [],
+  "imus": [],
+  "commChecks": [],
+  "structAdapters": {}
+}

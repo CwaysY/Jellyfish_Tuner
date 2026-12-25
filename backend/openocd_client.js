@@ -493,7 +493,7 @@ class OpenOcdSession {
     return out;
   }
 
-  async connect({ probe = null, speedKhz = 4000, transport = "swd", quirk = false } = {}) {
+  async connect({ probe = null, speedKhz = 4000, transport = "swd", quirk = false, targetCfg = "target/stm32f4x.cfg" } = {}) {
     if (this.connected || this.proc || this.socket) {
       await this.disconnect();
     }
@@ -520,7 +520,8 @@ class OpenOcdSession {
     if (!probe || probe.family !== "stlink") {
       args.push("-c", `transport select ${transport}`);
     }
-    args.push("-f", "target/stm32f4x.cfg");
+    const safeTarget = /^target\/[a-zA-Z0-9_.-]+\.cfg$/.test(String(targetCfg || "")) ? String(targetCfg) : "target/stm32f4x.cfg";
+    args.push("-f", safeTarget);
     args.push("-c", `adapter speed ${this.speedKhz}`);
     args.push("-c", `tcl port ${this.tclPort}`);
     args.push("-c", `telnet port ${this.telnetPort}`);
@@ -826,7 +827,8 @@ class OpenOcdSession {
     args.push("-f", this._interfaceCfg(probe));
     args.push(...this._probeSelectArgs(probe));
     if (!probe || probe.family !== "stlink") args.push("-c", `transport select ${transport}`);
-    args.push("-f", "target/stm32f4x.cfg");
+    const safeTarget = /^target\/[a-zA-Z0-9_.-]+\.cfg$/.test(String(targetCfg || "")) ? String(targetCfg) : "target/stm32f4x.cfg";
+    args.push("-f", safeTarget);
     args.push("-c", `adapter speed ${speedKhz}`);
     const escapedElf = elfPath.replace(/\\/g, "/");
     args.push("-c", `program "${escapedElf}" verify reset exit`);

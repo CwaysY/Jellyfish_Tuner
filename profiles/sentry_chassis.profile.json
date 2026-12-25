@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "id": "sentry_chassis",
+  "name": "哨兵底盘 (SENTRY / CHASSIS)",
+  "description": "由 JellyCore ELF 扫描向导自动生成 (Dec 24 2026 22:41:32)",
+  "board": "CHASSIS",
+  "targetCfg": "target/stm32f4x.cfg",
+  "elfPath": "data\\firmware\\chassis\\basic_framework.elf",
+  "identityExpr": "g_fw_identity",
+  "canEsr": {
+    "CAN1": 1073767448,
+    "CAN2": 1073768472
+  },
+  "canBuses": [
+    {
+      "name": "hcan1",
+      "bus": "CAN1",
+      "addr": 536894460,
+      "rawType": "CAN_HandleTypeDef"
+    },
+    {
+      "name": "hcan2",
+      "bus": "CAN2",
+      "addr": 536894420,
+      "rawType": "CAN_HandleTypeDef"
+    }
+  ],
+  "groups": [
+    {
+      "id": "dji_motors",
+      "labelZh": "大疆驱动电机",
+      "labelEn": "DJI Motors"
+    },
+    {
+      "id": "dm_motors",
+      "labelZh": "达妙关节电机",
+      "labelEn": "DM Motors"
+    },
+    {
+      "id": "wheels",
+      "labelZh": "底盘驱动电机",
+      "labelEn": "Drive Wheels"
+    },
+    {
+      "id": "hips",
+      "labelZh": "关节电机",
+      "labelEn": "Joint Motors"
+    }
+  ],
+  "motors": [
+    {
+      "id": "driven_0",
+      "expr": "driven[0]",
+      "label": "W1 · LF 行走轮",
+      "kind": "dji",
+      "group": "wheels",
+      "structType": "DJIMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    },
+    {
+      "id": "driven_1",
+      "expr": "driven[1]",
+      "label": "W2 · LB 行走轮",
+      "kind": "dji",
+      "group": "wheels",
+      "structType": "DJIMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    },
+    {
+      "id": "driven_2",
+      "expr": "driven[2]",
+      "label": "W3 · RB 行走轮",
+      "kind": "dji",
+      "group": "wheels",
+      "structType": "DJIMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    },
+    {
+      "id": "driven_3",
+      "expr": "driven[3]",
+      "label": "W4 · RF 行走轮",
+      "kind": "dji",
+      "group": "wheels",
+      "structType": "DJIMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    },
+    {
+      "id": "hip_0",
+      "expr": "hip[0]",
+      "label": "LF 髋关节",
+      "kind": "dm",
+      "group": "hips",
+      "structType": "DMMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    },
+    {
+      "id": "hip_1",
+      "expr": "hip[1]",
+      "label": "LB 髋关节",
+      "kind": "dm",
+      "group": "hips",
+      "structType": "DMMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    },
+    {
+      "id": "hip_2",
+      "expr": "hip[2]",
+      "label": "RB 髋关节",
+      "kind": "dm",
+      "group": "hips",
+      "structType": "DMMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    },
+    {
+      "id": "hip_3",
+      "expr": "hip[3]",
+      "label": "RF 髋关节",
+      "kind": "dm",
+      "group": "hips",
+      "structType": "DMMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    }
+  ],
+  "imus": [],
+  "commChecks": [
+    {
+      "id": "chassis",
+      "type": "token_echo",
+      "labelZh": "底盘 ↔ 云台 CAN 链路",
+      "labelEn": "CHASSIS Comm Link",
+      "req": "g_chassis_comm_test_req",
+      "ack": "g_chassis_comm_test_ack",
+      "ok": "g_chassis_comm_test_ok",
+      "online": "g_chassis_dual_online",
+      "rxCnt": "g_chassis_comm_rx_cnt",
+      "txCnt": null,
+      "autoTestOnConnect": true
+    }
+  ],
+  "structAdapters": {}
+}

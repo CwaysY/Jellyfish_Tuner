@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "id": "sentry_gimbal",
+  "name": "哨兵云台 (SENTRY / GIMBAL)",
+  "description": "由 JellyCore ELF 扫描向导自动生成 (Dec 24 2026 23:05:27)",
+  "board": "GIMBAL",
+  "targetCfg": "target/stm32f4x.cfg",
+  "elfPath": "data\\firmware\\gimbal\\basic_framework.elf",
+  "identityExpr": "g_fw_identity",
+  "canEsr": {
+    "CAN1": 1073767448,
+    "CAN2": 1073768472
+  },
+  "canBuses": [
+    {
+      "name": "hcan1",
+      "bus": "CAN1",
+      "addr": 536894212,
+      "rawType": "CAN_HandleTypeDef"
+    },
+    {
+      "name": "hcan2",
+      "bus": "CAN2",
+      "addr": 536894172,
+      "rawType": "CAN_HandleTypeDef"
+    }
+  ],
+  "groups": [
+    {
+      "id": "dji_motors",
+      "labelZh": "大疆驱动电机",
+      "labelEn": "DJI Motors"
+    },
+    {
+      "id": "dm_motors",
+      "labelZh": "达妙关节电机",
+      "labelEn": "DM Motors"
+    },
+    {
+      "id": "shoot",
+      "labelZh": "发射机构电机",
+      "labelEn": "Shooter Motors"
+    },
+    {
+      "id": "gimbal",
+      "labelZh": "云台关节电机",
+      "labelEn": "Gimbal Motors"
+    }
+  ],
+  "motors": [
+    {
+      "id": "friction_l",
+      "expr": "friction_l",
+      "label": "左摩擦轮",
+      "kind": "dji",
+      "group": "shoot",
+      "structType": "DJIMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    },
+    {
+      "id": "friction_r",
+      "expr": "friction_r",
+      "label": "右摩擦轮",
+      "kind": "dji",
+      "group": "shoot",
+      "structType": "DJIMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    },
+    {
+      "id": "loader",
+      "expr": "loader",
+      "label": "拨弹盘",
+      "kind": "dji",
+      "group": "shoot",
+      "structType": "DJIMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    },
+    {
+      "id": "pitch_motor",
+      "expr": "pitch_motor",
+      "label": "Pitch 轴",
+      "kind": "dm",
+      "group": "gimbal",
+      "structType": "DMMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    },
+    {
+      "id": "yaw_motor",
+      "expr": "yaw_motor",
+      "label": "Yaw 轴",
+      "kind": "dm",
+      "group": "gimbal",
+      "structType": "DMMotorInstance",
+      "isPointer": true,
+      "isPool": false
+    }
+  ],
+  "imus": [
+    {
+      "id": "dm_imu_data",
+      "expr": "dm_imu_data",
+      "label": "外置陀螺仪 (dm_imu_data)",
+      "kind": "dm_imu",
+      "structType": "imu_t",
+      "isPointer": true,
+      "activeModeSym": "g_dm_imu_active_mode",
+      "eulerSeqSym": "s_euler_seq",
+      "gyroSeqSym": "s_gyro_seq",
+      "eulerRxMsSym": "s_euler_rx_ms",
+      "gyroRxMsSym": "s_gyro_rx_ms"
+    }
+  ],
+  "commChecks": [
+    {
+      "id": "gimbal",
+      "type": "token_echo",
+      "labelZh": "云台 ↔ 底盘 CAN 链路",
+      "labelEn": "GIMBAL Comm Link",
+      "req": "g_gimbal_comm_test_req",
+      "ack": "g_gimbal_comm_test_ack",
+      "ok": "g_gimbal_comm_test_ok",
+      "online": "g_gimbal_dual_online",
+      "rxCnt": "g_gimbal_comm_rx_cnt",
+      "txCnt": null,
+      "autoTestOnConnect": true
+    },
+    {
+      "id": "pc",
+      "type": "passive_link",
+      "labelZh": "上位机 / 小电脑链路",
+      "labelEn": "Mini-PC USB Link",
+      "req": "g_pc_comm_test_req",
+      "ack": "g_pc_comm_test_ack",
+      "ok": "g_pc_comm_test_ok",
+      "online": "g_pc_comm_online",
+      "rxCnt": "g_pc_comm_rx_cnt",
+      "txCnt": "g_pc_comm_tx_cnt",
+      "autoTestOnConnect": true
+    }
+  ],
+  "structAdapters": {}
+}

@@ -1,30 +1,42 @@
-// Local HTTP + SSE + JSON-RPC server for Jellyfish Tuner (zero external npm dependencies).
+// JellyCore HTTP + SSE + JSON-RPC server (zero external npm dependencies).
+// Default engine = CoreEngine (portable Youth/Lite profile-driven SWD monitor).
+// Full-mode backend APIs (calibrator, config_manager, serial/DM-IMU, GitHub/Git) are preserved
+// behind a lazy legacy TunerEngine so future teammates can build Full-mode plugins/UIs without rewriting drivers.
 "use strict";
 
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
-const { TunerEngine } = require("./calibrator");
-const { listProbes, listOpenOcdProcesses, killAllOpenOcd, killOwnedOpenOcd } = require("./openocd_client");
+const {
+  CoreEngine,
+  listProfiles,
+  loadProfileFromDisk,
+  saveProfileToDisk,
+  deleteProfileFromDisk,
+} = require("./core_engine");
+const { scanElfForProfile, validateProfile, pickElfFileDialog, TARGET_PRESETS } = require("./profile_scanner");
+const { listOpenOcdProcesses, killAllOpenOcd, killOwnedOpenOcd } = require("./openocd_client");
+const toolchainMgr = require("./toolchain_manager");
+
+// Preserved Full-Mode backend modules (lazy-used only when a Full-Mode API is called)
 const configMgr = require("./config_manager");
 const dmImuProto = require("./dm_imu_protocol");
 const { GitHubGitManager } = require("./github_manager");
-const toolchainMgr = require("./toolchain_manager");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const CONFIG_PATH = path.join(ROOT_DIR, "data", "config.json");
 const FRONTEND_DIR = path.join(ROOT_DIR, "frontend");
 const EXPORT_DIR = path.join(ROOT_DIR, "exports");
 const LOG_DIR = path.join(ROOT_DIR, "logs");
-const LOG_FILE = path.join(LOG_DIR, "tuner.log");
+const LOG_FILE = path.join(LOG_DIR, "jellycore.log");
 const SERIAL_BRIDGE_EXE = path.join(ROOT_DIR, "bin", "serial_bridge.exe");
 
 function writeDiskLog(line) {
   try {
     fs.mkdirSync(LOG_DIR, { recursive: true });
     if (fs.existsSync(LOG_FILE) && fs.statSync(LOG_FILE).size > 1024 * 1024) {
-      fs.renameSync(LOG_FILE, path.join(LOG_DIR, "tuner.prev.log"));
+      fs.renameSync(LOG_FILE, path.join(LOG_DIR, "jellycore.prev.log"));
     }
     fs.appendFileSync(LOG_FILE, `${new Date().toISOString()} ${line}\n`, "utf8");
   } catch {}
@@ -50,28 +62,27 @@ function parseCliArgs() {
   return out;
 }
 
-function inspectToolchainWithContext(config, opts = {}) {
+function inspectToolchainForCore(config, opts = {}) {
   const insp = toolchainMgr.inspectToolchain(config, opts);
   insp.appRoot = ROOT_DIR;
   const vsTools = configMgr.findVsCodeBuildTools();
   const byId = new Map((insp.tools || []).map((t) => [t.id, t]));
   const found = (id) => Boolean(byId.get(id) && byId.get(id).found);
-  insp.vscodeBuild = vsTools ? {
-    found: true,
-    cubeCmakeExe: vsTools.cubeCmakeExe,
-    cubeExe: vsTools.cubeExe,
-  } : { found: false };
+  insp.vscodeBuild = vsTools ? { found: true, cubeCmakeExe: vsTools.cubeCmakeExe, cubeExe: vsTools.cubeExe } : { found: false };
   insp.readyForElf = found("armGdb") && found("armNm");
   insp.missingObserveIds = ["openocd"].filter((id) => !found(id));
   insp.readyForObserve = insp.missingObserveIds.length === 0;
   insp.readyForFlash = insp.readyForObserve;
   insp.missingFlashIds = [...insp.missingObserveIds];
-  const buildChainOk = Boolean(vsTools) || found("cmake");
   insp.missingBuildIds = ["armGdb", "armNm"].filter((id) => !found(id));
-  if (!buildChainOk) insp.missingBuildIds.push("vscodeBuild");
+  if (!(Boolean(vsTools) || found("cmake"))) insp.missingBuildIds.push("vscodeBuild");
   insp.readyForBuild = insp.missingBuildIds.length === 0;
-  insp.buildChain = vsTools ? "vscode-cube-cmake" : (found("cmake") ? "cmake-fallback" : "missing");
   return insp;
+}
+
+function resolveAbsElf(p) {
+  if (!p) return "";
+  return path.isAbsolute(p) ? p : path.resolve(ROOT_DIR, p);
 }
 
 class SerialBridgeClient {
@@ -88,9 +99,7 @@ class SerialBridgeClient {
 
   _ensureStarted() {
     if (this.proc && !this.proc.killed) return;
-    if (!fs.existsSync(SERIAL_BRIDGE_EXE)) {
-      throw new Error(`找不到串口桥程序: ${SERIAL_BRIDGE_EXE}（请确认已完成编译）`);
-    }
+    if (!fs.existsSync(SERIAL_BRIDGE_EXE)) throw new Error(`找不到串口桥程序: ${SERIAL_BRIDGE_EXE}`);
     this.proc = spawn(SERIAL_BRIDGE_EXE, [], { windowsHide: true });
     this.proc.stdout.on("data", (chunk) => {
       this.lineBuf += chunk.toString("utf8");
@@ -99,16 +108,8 @@ class SerialBridgeClient {
         const line = this.lineBuf.slice(0, nl).trim();
         this.lineBuf = this.lineBuf.slice(nl + 1);
         if (!line) continue;
-        try {
-          const msg = JSON.parse(line);
-          this._handleMessage(msg);
-        } catch (e) {
-          this.onEvent("serial_log", { text: `[Bridge raw] ${line}` });
-        }
+        try { this._handleMessage(JSON.parse(line)); } catch {}
       }
-    });
-    this.proc.stderr.on("data", (chunk) => {
-      this.onEvent("serial_log", { text: chunk.toString("utf8").trim(), level: "warn" });
     });
     this.proc.on("exit", (code) => {
       this.portOpen = null;
@@ -130,43 +131,15 @@ class SerialBridgeClient {
     if (msg.event === "rx" && msg.hex) {
       const chunk = Buffer.from(msg.hex, "hex");
       this.rxStreamBuf = Buffer.concat([this.rxStreamBuf, chunk]);
-      // Try parsing ACK frames
       const ack = dmImuProto.parseAckFrame(this.rxStreamBuf);
       if (ack) {
-        this.latestImu.lastAck = {
-          cmdId: ack.cmdId,
-          ack: ack.ack,
-          hex: ack.data.toString("hex"),
-          ts: Date.now(),
-        };
-        if (ack.cmdId === dmImuProto.DM_CMD.READ_CONFIG && ack.data.length === 22) {
-          const b = ack.data;
-          this.latestImu.config = {
-            accelEnabled: b[0] !== 0,
-            gyroEnabled: b[1] !== 0,
-            eulerEnabled: b[2] !== 0,
-            quatEnabled: b[3] !== 0,
-            canEnabled: b[4] !== 0,
-            comType: ["USB", "RS485", "CAN"][b[5]] || String(b[5]),
-            intervalMs: b.readUInt16LE(6),
-            tempControl: b[8] !== 0,
-            targetTemp: b[9],
-            slaveId: b.readUInt16LE(10),
-            masterId: b.readUInt16LE(12),
-            canBaudIndex: b[14],
-            mode: ["normal", "setting", "update", "admin"][b[16]] || String(b[16]),
-          };
-        }
+        this.latestImu.lastAck = { cmdId: ack.cmdId, ack: ack.ack, hex: ack.data.toString("hex"), ts: Date.now() };
         this.onEvent("serial_ack", this.latestImu.lastAck);
       }
-
       const parsed = dmImuProto.parseStreamFrames(this.rxStreamBuf);
       this.rxStreamBuf = parsed.rest.length > 2048 ? parsed.rest.subarray(parsed.rest.length - 512) : Buffer.from(parsed.rest);
       if (parsed.frames.length) {
-        for (const f of parsed.frames) {
-          this.latestImu[f.type] = f;
-          this.latestImu.frameCount++;
-        }
+        for (const f of parsed.frames) { this.latestImu[f.type] = f; this.latestImu.frameCount++; }
         this.latestImu.lastAt = Date.now();
         this.onEvent("serial_imu", this.latestImu);
       } else {
@@ -198,7 +171,6 @@ class SerialBridgeClient {
 
   async open(port, baud = 921600) {
     this.rxStreamBuf = Buffer.alloc(0);
-    this.latestImu = { euler: null, accel: null, gyro: null, quat: null, config: null, lastAck: null, frameCount: 0, lastAt: 0 };
     const res = await this.request({ cmd: "open", port, baud });
     this.portOpen = port;
     this.onEvent("serial_status", { open: true, port, baud });
@@ -213,22 +185,35 @@ class SerialBridgeClient {
     return res;
   }
 
-  async sendBuffer(buf) {
-    return this.request({ cmd: "send", hex: Buffer.from(buf).toString("hex") });
-  }
-
-  dispose() {
-    if (this.proc) {
-      try { this.proc.kill(); } catch {}
-      this.proc = null;
-    }
-  }
+  async sendBuffer(buf) { return this.request({ cmd: "send", hex: Buffer.from(buf).toString("hex") }); }
+  dispose() { if (this.proc) { try { this.proc.kill(); } catch {} this.proc = null; } }
 }
 
-function createServer({ engine, onShutdownRequest = null }) {
+function createServer({ coreEngine = null, engine = null, onShutdownRequest = null }) {
+  const core = coreEngine || new CoreEngine(CONFIG_PATH);
+  let legacyEngine = engine || null;
+  let gitMgr = null;
+
+  const getLegacyEngine = () => {
+    if (!legacyEngine) {
+      const { TunerEngine } = require("./calibrator");
+      legacyEngine = new TunerEngine(CONFIG_PATH);
+      legacyEngine.on("log", (entry) => broadcast("log", { ...entry, ts: Date.now() }));
+      legacyEngine.on("progress", (prog) => broadcast("progress", prog));
+      try { legacyEngine.refreshElf(); } catch {}
+    }
+    return legacyEngine;
+  };
+  const getGitMgr = () => {
+    if (!gitMgr) {
+      gitMgr = new GitHubGitManager(() => core.config.workspaceDir || ROOT_DIR, () => ROOT_DIR);
+      gitMgr.initRestoreIfSaved().catch(() => {});
+    }
+    return gitMgr;
+  };
+
   const sseClients = new Set();
   let lastTelemPush = 0;
-
   const broadcast = (event, data) => {
     const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
     for (const res of sseClients) {
@@ -236,277 +221,253 @@ function createServer({ engine, onShutdownRequest = null }) {
     }
   };
 
-  engine.on("telemetry", (snap) => {
+  core.on("telemetry", (snap) => {
     const now = Date.now();
-    if (now - lastTelemPush >= 30) { // ~33Hz cap to keep WebView2 butter smooth
+    if (now - lastTelemPush >= 30) {
       lastTelemPush = now;
       broadcast("telemetry", snap);
     }
   });
-  engine.on("status", (st) => broadcast("status", st));
-  engine.on("log", (entry) => {
-    writeDiskLog(`[${entry.src || "app"}:${entry.level || "info"}] ${entry.text}`);
+  core.on("status", (st) => broadcast("status", st));
+  core.on("log", (entry) => {
+    writeDiskLog(`[${entry.src || "core"}:${entry.level || "info"}] ${entry.text}`);
     broadcast("log", { ...entry, ts: Date.now() });
   });
-  engine.on("progress", (prog) => broadcast("progress", prog));
 
   const serial = new SerialBridgeClient((ev, data) => broadcast(ev, data));
-  const gitMgr = new GitHubGitManager(() => engine.config.workspaceDir, () => ROOT_DIR);
-  gitMgr.initRestoreIfSaved().catch(() => {});
 
   async function handleRpc(method, params = {}) {
     switch (method) {
+      // ==================== JellyCore Minimal Youth APIs ====================
       case "status.get":
-        engine.checkElfFileChanged(false);
-        return { ...engine.getStatus(), serialOpen: serial.portOpen, latestImu: serial.latestImu };
+        return core.getStatus();
 
       case "probes.list":
-        return engine.refreshHardwareInventory();
+        return core.refreshHardwareInventory();
 
       case "openocd.killAll": {
         const ok = killAllOpenOcd();
-        engine.refreshHardwareInventory();
-        broadcast("status", engine.getStatus());
-        return { ok, openocdProcesses: engine.cachedOpenOcdProcs };
+        core.refreshHardwareInventory();
+        broadcast("status", core.getStatus());
+        return { ok, openocdProcesses: listOpenOcdProcesses() };
       }
 
+      case "connect":
+        return core.connect(params);
+
+      case "disconnect":
+        await core.disconnect();
+        return { ok: true };
+
+      case "comm.runTest":
+        return core.runCommTest(params.id, { timeoutMs: Number(params.timeoutMs || 1500) });
+
+      // ==================== Zero-JS Robot Profile Wizard APIs ====================
+      case "profile.list":
+        return { profiles: listProfiles(), targetPresets: TARGET_PRESETS };
+
+      case "profile.get":
+        return loadProfileFromDisk(params.id);
+
+      case "profile.save": {
+        const saved = saveProfileToDisk(params.profile || params);
+        if (params.select !== false) {
+          core.selectProfile(saved.id, { save: true });
+        } else {
+          broadcast("status", core.getStatus());
+        }
+        return { ok: true, profile: saved, status: core.getStatus() };
+      }
+
+      case "profile.delete": {
+        const res = deleteProfileFromDisk(params.id);
+        if (core.profile?.id === params.id) {
+          core.profile = null;
+          const rest = listProfiles();
+          if (rest[0]) core.selectProfile(rest[0].id, { save: true });
+          else { core.saveConfig({ activeProfileId: null }); broadcast("status", core.getStatus()); }
+        } else {
+          broadcast("status", core.getStatus());
+        }
+        return { ...res, status: core.getStatus() };
+      }
+
+      case "profile.select":
+        return core.selectProfile(params.id, { save: true });
+
+      case "profile.browseElf":
+        return pickElfFileDialog(params.initialDir || path.dirname(resolveAbsElf(core.profile?.elfPath || "")) || ROOT_DIR);
+
+      case "profile.scanElf": {
+        const abs = resolveAbsElf(params.elfPath);
+        return scanElfForProfile(abs, core.getTools(), { force: Boolean(params.force) });
+      }
+
+      case "profile.validate": {
+        const p = params.profile || core.profile;
+        const abs = resolveAbsElf(p?.elfPath);
+        return validateProfile({ ...p, elfPath: abs }, core.getTools());
+      }
+
+      // ==================== Toolchain & Preferences ====================
       case "toolchain.inspect":
-        return inspectToolchainWithContext(engine.config, { includeRegistryPath: params.includeRegistryPath !== false });
+        return inspectToolchainForCore(core.config, { includeRegistryPath: params.includeRegistryPath !== false });
 
       case "toolchain.browseFolder":
         return toolchainMgr.pickFolderDialog(params.initialDir || ROOT_DIR);
 
       case "toolchain.scan": {
         const scanDir = String(params.dir || "").trim() || ROOT_DIR;
-        const maxMs = Math.max(2000, Math.min(30000, Number(params.maxMs) || 10000));
-        const scan = await toolchainMgr.scanDirectoryForToolchain(scanDir, { maxMs });
+        const scan = await toolchainMgr.scanDirectoryForToolchain(scanDir, { maxMs: Math.max(2000, Math.min(30000, Number(params.maxMs) || 10000)) });
         const mergedOverrides = { ...(params.existing || {}) };
-        for (const [k, v] of Object.entries(scan.found)) {
-          if (v) mergedOverrides[k] = v;
-        }
-        const inspected = inspectToolchainWithContext(engine.config, {
-          includeRegistryPath: true,
-          overridePaths: mergedOverrides,
-        });
+        for (const [k, v] of Object.entries(scan.found)) { if (v) mergedOverrides[k] = v; }
+        const inspected = inspectToolchainForCore(core.config, { includeRegistryPath: true, overridePaths: mergedOverrides });
         return { scan, inspected };
       }
 
       case "toolchain.applyConfig": {
         const patch = toolchainMgr.buildConfigPatchFromToolPaths(params.paths || {});
         if (Object.keys(patch).length > 0) {
-          engine.saveConfig(patch);
-          try { engine.refreshElf(); } catch {}
-          broadcast("status", engine.getStatus());
+          core.saveConfig(patch);
+          if (core.profile?.id) { try { core.selectProfile(core.profile.id, { save: false }); } catch {} }
+          broadcast("status", core.getStatus());
         }
-        return {
-          ok: true,
-          savedPatch: patch,
-          inspected: inspectToolchainWithContext(engine.config, { includeRegistryPath: true }),
-        };
+        return { ok: true, savedPatch: patch, inspected: inspectToolchainForCore(core.config, { includeRegistryPath: true }) };
       }
 
       case "toolchain.addToPath": {
         const res = await toolchainMgr.addDirsToWindowsPath(params.dirs || [], { scope: params.scope || "user" });
-        const inspected = inspectToolchainWithContext(engine.config, { includeRegistryPath: true });
-        return { ...res, inspected };
-      }
-
-      case "config.save": {
-        engine.saveConfig(params);
-        engine.refreshElf();
-        broadcast("status", engine.getStatus());
-        return engine.getStatus();
+        return { ...res, inspected: inspectToolchainForCore(core.config, { includeRegistryPath: true }) };
       }
 
       case "config.savePreferences": {
-        // Persists lightweight UI/startup preferences without requiring a valid workspace or ELF.
         const allowed = {};
-        if (params.defaultUiMode === "full" || params.defaultUiMode === "youth") {
-          allowed.defaultUiMode = params.defaultUiMode;
-        }
-        if (params.defaultLang === "zh" || params.defaultLang === "en") {
-          allowed.defaultLang = params.defaultLang;
-        }
-        if (typeof params.skipGitHubLogin === "boolean") {
-          allowed.skipGitHubLogin = params.skipGitHubLogin;
-        }
-        if (typeof params.startupConfigured === "boolean") {
-          allowed.startupConfigured = params.startupConfigured;
-        }
-        if (typeof params.openGitHubOnStart === "boolean") {
-          allowed.openGitHubOnStart = params.openGitHubOnStart;
-        }
+        if (params.defaultLang === "zh" || params.defaultLang === "en") allowed.defaultLang = params.defaultLang;
+        if (typeof params.startupConfigured === "boolean") allowed.startupConfigured = params.startupConfigured;
         if (Object.keys(allowed).length > 0) {
-          engine.saveConfig(allowed);
-          broadcast("status", engine.getStatus());
+          core.saveConfig(allowed);
+          broadcast("status", core.getStatus());
         }
-        return engine.getStatus();
+        return core.getStatus();
       }
 
+      case "export.csv": {
+        fs.mkdirSync(EXPORT_DIR, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        const safeName = String(params.filename || "jellycore").replace(/[^a-zA-Z0-9_-]/g, "_");
+        const outPath = path.join(EXPORT_DIR, `${stamp}_${safeName}.csv`);
+        fs.writeFileSync(outPath, String(params.csv || ""), "utf8");
+        return { ok: true, path: outPath };
+      }
+
+      case "system.shutdown":
+        if (onShutdownRequest) setTimeout(() => onShutdownRequest(), 100);
+        return { ok: true };
+
+      // ==================== Preserved Full-Mode Backend APIs (for future teammate development) ====================
+      case "api.manifest":
+        return {
+          engineMode: "jellycore",
+          youthApis: ["status.get", "probes.list", "openocd.killAll", "connect", "disconnect", "comm.runTest", "profile.*", "toolchain.*", "config.savePreferences", "export.csv", "system.shutdown"],
+          preservedFullModeApis: [
+            "config.save", "config.read", "config.dryRunPatch", "config.applyPatch", "config.backups.list", "config.backups.rollback",
+            "elf.inspect", "build.run", "flash.run", "ram.write", "dm.calibCmd", "comm.dualTest", "comm.pcTest",
+            "calib.pitchLimit.start", "calib.pitchLimit.stop", "calib.pitchGravity.start",
+            "calib.chassisImuFlat", "calib.chassisLegZero", "calib.chassisTauArm.start", "calib.abort", "calib.swLegExtract",
+            "serial.list", "serial.open", "serial.close", "serial.sendHex", "dmImu.cmd",
+            "desktopTool.launch", "github.*", "git.*", "host.*",
+          ],
+        };
+
+      case "config.save": {
+        const leg = getLegacyEngine();
+        leg.saveConfig(params);
+        core.saveConfig(params);
+        try { leg.refreshElf(); } catch {}
+        return leg.getStatus();
+      }
       case "config.read":
-        return configMgr.readAllConfig(engine.config.workspaceDir, params.car || engine.config.activeCar || "SENTRY");
-
+        return configMgr.readAllConfig(getLegacyEngine().config.workspaceDir, params.car || core.config.activeCar || "SENTRY");
       case "config.dryRunPatch":
-        return configMgr.applyPatch(engine.config.workspaceDir, params.car || engine.config.activeCar || "SENTRY", params.patch || {}, { dryRun: true });
-
-      case "config.applyPatch": {
-        const res = configMgr.applyPatch(engine.config.workspaceDir, params.car || engine.config.activeCar || "SENTRY", params.patch || {}, { dryRun: false });
-        broadcast("status", engine.getStatus());
-        return res;
-      }
-
+        return configMgr.applyPatch(getLegacyEngine().config.workspaceDir, params.car || core.config.activeCar || "SENTRY", params.patch || {}, { dryRun: true });
+      case "config.applyPatch":
+        return configMgr.applyPatch(getLegacyEngine().config.workspaceDir, params.car || core.config.activeCar || "SENTRY", params.patch || {}, { dryRun: false });
       case "config.backups.list":
         return configMgr.listBackups();
-
-      case "config.backups.rollback": {
-        const res = configMgr.rollbackBackup(params.backupId);
-        broadcast("status", engine.getStatus());
-        return res;
-      }
-
-      case "elf.inspect": {
-        const elf = engine.refreshElf();
-        broadcast("status", engine.getStatus());
-        return elf;
-      }
-
+      case "config.backups.rollback":
+        return configMgr.rollbackBackup(params.backupId);
+      case "elf.inspect":
+        return getLegacyEngine().refreshElf();
       case "build.run": {
-        const tc = inspectToolchainWithContext(engine.config, { includeRegistryPath: true });
-        if (tc.configNeedsSync) {
-          const syncPatch = toolchainMgr.buildConfigPatchFromToolPaths(tc.effectiveMap);
-          if (Object.keys(syncPatch).length > 0) engine.saveConfig(syncPatch);
-        }
+        const leg = getLegacyEngine();
+        const tc = inspectToolchainForCore(leg.config, { includeRegistryPath: true });
         if (params.activeBoard) {
-          configMgr.applyPatch(engine.config.workspaceDir, params.car || engine.config.activeCar || "SENTRY", { activeBoard: params.activeBoard });
+          configMgr.applyPatch(leg.config.workspaceDir, params.car || leg.config.activeCar || "SENTRY", { activeBoard: params.activeBoard });
         }
-        const extraDirs = [
-          tc.effectiveMap.ninja ? path.dirname(tc.effectiveMap.ninja) : engine.config.ninjaDir,
-          tc.effectiveMap.armGcc ? path.dirname(tc.effectiveMap.armGcc) : path.dirname(engine.config.armGdbExe || ""),
-        ].filter(Boolean);
-        const res = await configMgr.runVsCodeBuild(engine.config.workspaceDir, {
-          fallbackCmakeExe: tc.effectiveMap.cmake || engine.config.cmakeExe,
-          extraToolDirs: extraDirs,
-          onLine: (line) => {
-            writeDiskLog(`[build] ${line}`);
-            broadcast("build_line", { line });
-          },
+        return configMgr.runVsCodeBuild(leg.config.workspaceDir, {
+          fallbackCmakeExe: tc.effectiveMap.cmake || leg.config.cmakeExe,
+          extraToolDirs: [tc.effectiveMap.ninja ? path.dirname(tc.effectiveMap.ninja) : leg.config.ninjaDir].filter(Boolean),
+          onLine: (line) => broadcast("build_line", { line }),
         });
-        let elfWarning = null;
-        try {
-          engine.refreshElf();
-        } catch (elfErr) {
-          elfWarning = elfErr.message;
-          writeDiskLog(`[build] WARN ${elfWarning}`);
-          broadcast("build_line", { line: `[WARN] ${elfWarning}` });
-        }
-        broadcast("status", engine.getStatus());
-        return { ...res, elfInfo: engine.elfInfo?.fwIdentity || null, elfWarning };
       }
-
-      case "flash.run": {
-        const tc = inspectToolchainWithContext(engine.config, { includeRegistryPath: true });
-        if (!tc.readyForFlash) {
-          const byId = new Map(tc.tools.map((t) => [t.id, t]));
-          const miss = tc.missingFlashIds.map((id) => (byId.get(id) && byId.get(id).exeName) || id).join(", ");
-          writeDiskLog(`[flash] WARN 工具链缺少 (${miss})，仍尝试烧录`);
-          broadcast("build_line", { line: `[WARN] 工具链缺少 (${miss})，仍尝试烧录` });
-        }
-        if (tc.configNeedsSync) {
-          const syncPatch = toolchainMgr.buildConfigPatchFromToolPaths(tc.effectiveMap);
-          if (Object.keys(syncPatch).length > 0) engine.saveConfig(syncPatch);
-        }
-        const res = await engine.flashAndReconnect({
+      case "flash.run":
+        return getLegacyEngine().flashAndReconnect({
           probe: params.probe || null,
           speedKhz: Number(params.speedKhz || 4000),
           quirk: Boolean(params.quirk),
           reconnect: params.reconnect !== false,
-          onProgress: (line) => {
-            writeDiskLog(`[flash] ${line}`);
-            broadcast("build_line", { line: `[Flash] ${line}` });
-          },
+          onProgress: (line) => broadcast("build_line", { line: `[Flash] ${line}` }),
         });
-        broadcast("status", engine.getStatus());
-        return res;
-      }
-
-      case "connect":
-        return engine.connect(params);
-
-      case "disconnect":
-        await engine.disconnect();
-        return { ok: true };
-
       case "dm.calibCmd":
-        return engine.sendDmCalibCmd(params.board, Number(params.cmd));
-
+        return getLegacyEngine().sendDmCalibCmd(params.board, Number(params.cmd));
       case "comm.dualTest":
-        return engine.testDualBoardComm({ timeoutMs: Number(params.timeoutMs || 1200) });
-
+        return getLegacyEngine().testDualBoardComm({ timeoutMs: Number(params.timeoutMs || 1200) });
       case "comm.pcTest":
-        return engine.testPcComm({ timeoutMs: Number(params.timeoutMs || 1500) });
-
+        return getLegacyEngine().testPcComm({ timeoutMs: Number(params.timeoutMs || 1500) });
       case "ram.write":
-        return engine.writeParamRam(params.key, params.value);
-
+        return getLegacyEngine().writeParamRam(params.key, params.value);
       case "calib.pitchLimit.start":
-        return engine.startPitchLimitCapture();
-
+        return getLegacyEngine().startPitchLimitCapture();
       case "calib.pitchLimit.stop":
-        return engine.stopPitchLimitCapture();
-
+        return getLegacyEngine().stopPitchLimitCapture();
       case "calib.pitchGravity.start":
-        return engine.runPitchGravitySweep(params);
-
+        return getLegacyEngine().runPitchGravitySweep(params);
       case "calib.chassisImuFlat":
-        return engine.measureChassisImuFlat(params.durationMs || 1500);
-
+        return getLegacyEngine().measureChassisImuFlat(params.durationMs || 1500);
       case "calib.chassisLegZero":
-        return engine.captureChassisLegZero();
-
+        return getLegacyEngine().captureChassisLegZero();
       case "calib.chassisTauArm.start":
-        return engine.runChassisTauArmSweep(params);
-
+        return getLegacyEngine().runChassisTauArmSweep(params);
       case "calib.abort":
-        engine.abortActiveTask();
+        getLegacyEngine().abortActiveTask();
         return { ok: true };
-
       case "calib.swLegExtract":
-        return engine.runSwLegTableExtract({
-          swDir: params.swDir || engine.config.swDefaultDir,
-          analyticalOnly: Boolean(params.analyticalOnly),
-        });
+        return getLegacyEngine().runSwLegTableExtract(params);
 
       case "serial.list":
         return serial.request({ cmd: "list" });
-
       case "serial.open":
         return serial.open(params.port, Number(params.baud || 921600));
-
       case "serial.close":
         return serial.close();
-
       case "serial.sendHex":
         return serial.sendBuffer(Buffer.from(String(params.hex || "").replace(/\s+/g, ""), "hex"));
-
       case "dmImu.cmd": {
         const waitMs = (ms) => new Promise((r) => setTimeout(r, ms));
         const send = (cmdId, arr = []) => serial.sendBuffer(dmImuProto.buildCommand(cmdId, Buffer.from(arr)));
         const action = params.action;
         if (action === "readConfig") {
-          await send(dmImuProto.DM_CMD.MODE, [1]);
-          await waitMs(80);
-          await send(dmImuProto.DM_CMD.READ_CONFIG);
-          await waitMs(120);
+          await send(dmImuProto.DM_CMD.MODE, [1]); await waitMs(80);
+          await send(dmImuProto.DM_CMD.READ_CONFIG); await waitMs(120);
           await send(dmImuProto.DM_CMD.MODE, [0]);
           return { ok: true, config: serial.latestImu.config };
         }
         if (action === "configCan1M") {
           await send(dmImuProto.DM_CMD.MODE, [1]); await waitMs(80);
-          await send(dmImuProto.DM_CMD.COM_TYPE, [2]); await waitMs(80);      // 2 = CAN
-          await send(dmImuProto.DM_CMD.CAN_BAUD, [0]); await waitMs(80);      // 0 = 1Mbps
-          await send(dmImuProto.DM_CMD.OUTPUT_SWITCH, [4, 1]); await waitMs(80); // CAN output on
+          await send(dmImuProto.DM_CMD.COM_TYPE, [2]); await waitMs(80);
+          await send(dmImuProto.DM_CMD.CAN_BAUD, [0]); await waitMs(80);
+          await send(dmImuProto.DM_CMD.OUTPUT_SWITCH, [4, 1]); await waitMs(80);
           await send(dmImuProto.DM_CMD.SAVE); await waitMs(180);
-          await send(dmImuProto.DM_CMD.READ_CONFIG); await waitMs(100);
           await send(dmImuProto.DM_CMD.MODE, [0]);
           return { ok: true, config: serial.latestImu.config };
         }
@@ -516,95 +477,56 @@ function createServer({ engine, onShutdownRequest = null }) {
           await send(dmImuProto.DM_CMD.MODE, [0]);
           return { ok: true };
         }
-        if (action === "yawZero") {
-          await send(dmImuProto.DM_CMD.YAW_ZERO);
-          return { ok: true };
-        }
-        if (action === "reboot") {
-          await send(dmImuProto.DM_CMD.REBOOT);
-          return { ok: true };
-        }
+        if (action === "yawZero") { await send(dmImuProto.DM_CMD.YAW_ZERO); return { ok: true }; }
+        if (action === "reboot") { await send(dmImuProto.DM_CMD.REBOOT); return { ok: true }; }
         throw new Error(`未知 DM-IMU 命令: ${action}`);
       }
 
       case "desktopTool.launch": {
-        const key = params.tool;
-        const exe = engine.config.desktopTools && engine.config.desktopTools[key];
+        const exe = core.config.desktopTools && core.config.desktopTools[params.tool];
         if (!exe || !fs.existsSync(exe)) throw new Error(`找不到工具路径: ${exe}`);
         spawn(exe, [], { detached: true, stdio: "ignore" }).unref();
         return { ok: true, launched: exe };
       }
 
-      case "export.csv": {
-        fs.mkdirSync(EXPORT_DIR, { recursive: true });
-        const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-        const safeName = String(params.filename || "calib").replace(/[^a-zA-Z0-9_-]/g, "_");
-        const outPath = path.join(EXPORT_DIR, `${stamp}_${safeName}.csv`);
-        fs.writeFileSync(outPath, String(params.csv || ""), "utf8");
-        return { ok: true, path: outPath };
-      }
-
-      // ==================== GitHub Auth & VS Code Source Control / GitLens ====================
       case "github.status": {
-        await gitMgr.initRestoreIfSaved();
-        return { ...gitMgr.getAuthStatus(), preview: await gitMgr.getPreviewInfo() };
+        const gm = getGitMgr();
+        await gm.initRestoreIfSaved();
+        return { ...gm.getAuthStatus(), preview: await gm.getPreviewInfo() };
       }
       case "github.loginToken":
-        return gitMgr.loginWithToken(params.token, { remember: params.remember !== false, authMethod: "pat" });
+        return getGitMgr().loginWithToken(params.token, { remember: params.remember !== false, authMethod: "pat" });
       case "github.loginGcm":
-        return gitMgr.loginWithGcm({ browser: Boolean(params.browser), remember: params.remember !== false });
+        return getGitMgr().loginWithGcm({ browser: Boolean(params.browser), remember: params.remember !== false });
       case "github.logout":
-        return gitMgr.logout({ eraseSystemGcm: Boolean(params.eraseSystemGcm) });
+        return getGitMgr().logout({ eraseSystemGcm: Boolean(params.eraseSystemGcm) });
       case "github.openExternal": {
         const u = String(params.url || "").trim();
         if (!/^https:\/\/github\.com(\/|$)/i.test(u)) throw new Error("仅允许打开 GitHub HTTPS 链接");
         spawn("rundll32.exe", ["url.dll,FileProtocolHandler", u], { detached: true, stdio: "ignore" }).unref();
         return { ok: true };
       }
-      case "git.overview":
-        return gitMgr.getOverview({ repoTarget: params.repoTarget, forceGithubRefresh: Boolean(params.forceGithubRefresh) });
-      case "git.graph":
-        return gitMgr.getCommitGraph(params);
-      case "git.commitDetail":
-        return gitMgr.getCommitDetail(params.hash, params.repoTarget);
-      case "git.diff":
-        return gitMgr.getWorkingDiff(params);
-      case "git.stage":
-        return gitMgr.stageFiles(params);
-      case "git.unstage":
-        return gitMgr.unstageFiles(params);
-      case "git.discard":
-        return gitMgr.discardFile(params);
-      case "git.commit":
-        return gitMgr.commit(params);
-      case "git.fetch":
-        return gitMgr.fetch(params);
-      case "git.pull":
-        return gitMgr.pull(params);
-      case "git.push":
-        return gitMgr.push(params);
-      case "git.checkout":
-        return gitMgr.checkout(params);
-      case "git.deleteBranch":
-        return gitMgr.deleteBranch(params);
-      case "git.stash":
-        return gitMgr.stash(params);
-      case "git.checkUpdate":
-        return gitMgr.checkBranchUpdate(params);
-      case "host.checkUpdate":
-        return gitMgr.checkHostUpdate();
+      case "git.overview": return getGitMgr().getOverview(params);
+      case "git.graph": return getGitMgr().getCommitGraph(params);
+      case "git.commitDetail": return getGitMgr().getCommitDetail(params.hash, params.repoTarget);
+      case "git.diff": return getGitMgr().getWorkingDiff(params);
+      case "git.stage": return getGitMgr().stageFiles(params);
+      case "git.unstage": return getGitMgr().unstageFiles(params);
+      case "git.discard": return getGitMgr().discardFile(params);
+      case "git.commit": return getGitMgr().commit(params);
+      case "git.fetch": return getGitMgr().fetch(params);
+      case "git.pull": return getGitMgr().pull(params);
+      case "git.push": return getGitMgr().push(params);
+      case "git.checkout": return getGitMgr().checkout(params);
+      case "git.deleteBranch": return getGitMgr().deleteBranch(params);
+      case "git.stash": return getGitMgr().stash(params);
+      case "git.checkUpdate": return getGitMgr().checkBranchUpdate(params);
+      case "host.checkUpdate": return getGitMgr().checkHostUpdate();
       case "host.pullAndRestart":
-        return gitMgr.pullHostUpdateAndPrepareRestart({
+        return getGitMgr().pullHostUpdateAndPrepareRestart({
           autoStash: Boolean(params.autoStash),
-          onWillRestart: () => {
-            if (onShutdownRequest) setTimeout(() => onShutdownRequest(), 280);
-          },
+          onWillRestart: () => { if (onShutdownRequest) setTimeout(() => onShutdownRequest(), 280); },
         });
-
-      case "system.shutdown": {
-        if (onShutdownRequest) setTimeout(() => onShutdownRequest(), 100);
-        return { ok: true };
-      }
 
       default:
         throw new Error(`未知 RPC 方法: ${method}`);
@@ -620,7 +542,7 @@ function createServer({ engine, onShutdownRequest = null }) {
         "Cache-Control": "no-cache",
         Connection: "keep-alive",
       });
-      res.write(`event: status\ndata: ${JSON.stringify(engine.getStatus())}\n\n`);
+      res.write(`event: status\ndata: ${JSON.stringify(core.getStatus())}\n\n`);
       sseClients.add(res);
       req.on("close", () => sseClients.delete(res));
       return;
@@ -647,7 +569,6 @@ function createServer({ engine, onShutdownRequest = null }) {
       return;
     }
 
-    // Serve static frontend files
     let relPath = reqUrl.pathname === "/" ? "/index.html" : reqUrl.pathname;
     const safeRel = path.normalize(relPath).replace(/^(\.\.[/\\])+/, "");
     const filePath = path.join(FRONTEND_DIR, safeRel);
@@ -663,13 +584,18 @@ function createServer({ engine, onShutdownRequest = null }) {
 
   return {
     server,
+    core,
     serial,
     handleRpc,
     dispose: async () => {
       serial.dispose();
-      await engine.disconnect().catch(() => {});
+      await core.disconnect().catch(() => {});
+      if (legacyEngine) {
+        await legacyEngine.disconnect().catch(() => {});
+        if (typeof legacyEngine.dispose === "function") legacyEngine.dispose();
+      }
       killOwnedOpenOcd();
-      if (typeof engine.dispose === "function") engine.dispose();
+      core.dispose();
       server.close();
     },
   };
@@ -682,8 +608,7 @@ if (require.main === module) {
     const exPath = path.join(ROOT_DIR, "config.example.json");
     if (fs.existsSync(exPath)) fs.copyFileSync(exPath, CONFIG_PATH);
   }
-  const engine = new TunerEngine(CONFIG_PATH);
-  try { engine.refreshElf(); } catch {}
+  const coreEngine = new CoreEngine(CONFIG_PATH);
 
   let shuttingDown = false;
   const shutdown = async () => {
@@ -694,7 +619,7 @@ if (require.main === module) {
     process.exit(0);
   };
 
-  const ctx = createServer({ engine, onShutdownRequest: shutdown });
+  const ctx = createServer({ coreEngine, onShutdownRequest: shutdown });
   ctx.server.listen(cli.port, "127.0.0.1", () => {
     const addr = ctx.server.address();
     const url = `http://127.0.0.1:${addr.port}`;

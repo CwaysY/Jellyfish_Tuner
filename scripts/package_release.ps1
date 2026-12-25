@@ -25,7 +25,7 @@ New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
 try {
     $includeTop = @(
-        "backend", "bin", "docs", "frontend", "plans", "scripts",
+        "backend", "bin", "docs", "frontend", "plans", "profiles", "scripts",
         "config.example.json", "JellyfishTuner.exe", "LICENSE", "README.md",
         "Start_JellyfishTuner.bat", "VERSION"
     )
