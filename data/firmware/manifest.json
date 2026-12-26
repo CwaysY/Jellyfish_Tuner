@@ -2,23 +2,23 @@
   "gimbal": {
     "board": "GIMBAL",
     "car": "SENTRY",
-    "sha256": "cb8810a6cd1f02f64f6fa42cf5f2126937e54137c62b2bc9aa3e04ea15995c6d",
-    "identityDate": "Dec 25 2026",
-    "identityTime": "22:56:47",
-    "savedAt": "2026-12-25T15:33:38.270Z",
+    "sha256": "9d328096d744bd8d4917595eefc8219eb78820f085417742a98b30fd4fd63283",
+    "identityDate": "Dec 27 2026",
+    "identityTime": "01:53:36",
+    "savedAt": "2026-12-26T18:24:08.433Z",
     "sourcePath": "D:\\Common_Project\\suspension_infantry\\build\\Debug\\basic_framework.elf",
     "file": "gimbal/basic_framework.elf",
-    "size": 2602592
+    "size": 2613260
   },
   "chassis": {
     "board": "CHASSIS",
     "car": "SENTRY",
-    "sha256": "7df88b83302cd0d9c12db876f7f5b43ba726f29092951ae384372d2d13052fa1",
-    "identityDate": "Dec 25 2026",
-    "identityTime": "23:33:40",
-    "savedAt": "2026-12-25T15:33:45.448Z",
+    "sha256": "d13a51c331e5cc2d410e85e302fc9ae33ca47cc2766a3767d300b3181ff5e22a",
+    "identityDate": "Dec 27 2026",
+    "identityTime": "02:24:09",
+    "savedAt": "2026-12-26T18:24:18.142Z",
     "sourcePath": "D:\\Common_Project\\suspension_infantry\\build\\Debug\\basic_framework.elf",
     "file": "chassis/basic_framework.elf",
-    "size": 2722588
+    "size": 2724244
   }
 }
