@@ -30,6 +30,8 @@ async function main() {
     "backend/github_manager.js",
     "backend/git_cred_helper.js",
     "backend/toolchain_manager.js",
+    "backend/rtt_reader.js",
+    "backend/can_id_audit.js",
     "backend/server.js",
     "frontend/i18n.js",
     "frontend/app.js",
@@ -1437,6 +1439,115 @@ async function main() {
   assert(setupCs.includes("ShowIcon = false") && setupCs.includes("NormalizeInstallDir"), "setup_wizard.cs must hide title-bar mini icon and auto-create JellyfishTuner subfolder");
   assert(calBomSrc.includes('.replace(/^\\uFEFF/, "")'), "calibrator.js must strip optional UTF-8 BOM before JSON.parse");
   console.log("  OK startup preferences API, first-run wizard, setup_wizard.cs (no-BOM/subfolder/single-icon), package_release.ps1 & README release link");
+
+  console.log("=== 13. Module CAN ID Audit & SEGGER RTT Conflict Detection ===");
+  const rttMod = require("./backend/rtt_reader");
+  const idMod = require("./backend/can_id_audit");
+
+  // 13a) RTT control block validation & mock SWD ring-buffer wrap-around read + crash parsing
+  const fakeCb = Buffer.alloc(48);
+  Buffer.from("SEGGER RTT\0", "ascii").copy(fakeCb, 0);
+  fakeCb.writeInt32LE(3, 16);
+  fakeCb.writeInt32LE(3, 20);
+  fakeCb.writeUInt32LE(0x20001000, 28); // pBuffer
+  fakeCb.writeUInt32LE(64, 32);         // SizeOfBuffer
+  fakeCb.writeUInt32LE(10, 36);         // WrOff (wrapped)
+  fakeCb.writeUInt32LE(50, 40);         // RdOff
+  const parsedCb = rttMod.parseRttControlBlock(fakeCb);
+  assert.strictEqual(parsedCb.valid, true, "Valid SEGGER RTT CB must pass");
+  assert.strictEqual(rttMod.parseRttControlBlock(Buffer.alloc(48)).valid, false, "Zeroed CB must fail");
+
+  const ringMsg1 = Buffer.from("E:[bsp_can] CAN id crash ,tx [4] or rx [20]\r\n");
+  const ringBuf = Buffer.alloc(128);
+  fakeCb.writeUInt32LE(128, 32);
+  fakeCb.writeUInt32LE(20, 36);
+  fakeCb.writeUInt32LE(103, 40);
+  // 25 bytes tail (103..128) + 20 bytes head (0..20) = 45 bytes
+  ringMsg1.subarray(0, 25).copy(ringBuf, 103);
+  ringMsg1.subarray(25).copy(ringBuf, 0);
+  let wroteRdOff = -1;
+  const mockSess = {
+    connected: true,
+    readBytes: async (addr, cnt) => {
+      if (addr === 0x20000100) return fakeCb.subarray(0, cnt);
+      if (addr >= 0x20001000 && addr + cnt <= 0x20001080) {
+        return Buffer.from(ringBuf.subarray(addr - 0x20001000, addr - 0x20001000 + cnt));
+      }
+      throw new Error(`unexpected read 0x${addr.toString(16)}`);
+    },
+    writeTyped: async (addr, _t, val) => {
+      if (addr === 0x20000100 + 40) wroteRdOff = val;
+      return { written: val };
+    },
+  };
+  const rdr = new rttMod.RttReader();
+  const pollRes = await rdr.poll(mockSess, 0x20000100);
+  assert.strictEqual(pollRes.readBytes, 45, "Expected wrapped 45-byte RTT read");
+  assert.strictEqual(wroteRdOff, 20, "RTT reader must advance RdOff to WrOff");
+  assert.strictEqual(pollRes.newAlerts.length, 1);
+  assert.strictEqual(pollRes.newAlerts[0].kind, "id_crash");
+  assert.strictEqual(pollRes.newAlerts[0].rxId, 20);
+  // Repeat spam collapses into one line & one alert
+  rdr.feedBytes(Buffer.from("E:[bsp_can] CAN id crash ,tx [4] or rx [20]\r\n"));
+  rdr.feedBytes(Buffer.from("\x1b[1;31mE:[dji_motor] id [517], can_bus [2]\r\n\x1b[0m"));
+  rdr.feedBytes(Buffer.from("\x1b[1;33mW:[bsp_can] CAN1 FAULT: state=ERROR-PASSIVE tx_fail=3 TEC=128 REC=0 LEC=3 free=0 last=[mailbox full]\r\n\x1b[0m"));
+  const rttSnap = rdr.getSnapshot();
+  assert.strictEqual(rttSnap.crashCount, 2, "Expected 2 unique crash alerts (bsp_can + dji_motor)");
+  assert.strictEqual(rttSnap.faultCount, 1, "Expected 1 CAN1 fault alert");
+  assert.strictEqual(rttSnap.lines[0].repeat, 2, "Repeated crash lines must collapse");
+  assert(!rttSnap.lines[1].text.includes("\x1b"), "ANSI escapes must be stripped");
+
+  // 13b) Real suspension_infantry workspace static CAN ID audit must be clean (0 errors, 0 warnings)
+  const realScan = idMod.scanWorkspaceCanIds(cfg.workspaceDir);
+  assert.strictEqual(realScan.ok, true, "Real workspace CAN ID scan failed");
+  assert(realScan.boards.GIMBAL.length >= 7, `Expected >=7 gimbal CAN entries, got ${realScan.boards.GIMBAL.length}`);
+  assert(realScan.boards.CHASSIS.length >= 10, `Expected >=10 chassis CAN entries, got ${realScan.boards.CHASSIS.length}`);
+  const realAudit = idMod.buildFullIdAudit({ workspaceDir: cfg.workspaceDir, activeBoard: "GIMBAL", staticScan: realScan });
+  assert.strictEqual(realAudit.errorCount, 0, `Unexpected real workspace ID errors: ${JSON.stringify(realAudit.conflicts)}`);
+  assert.strictEqual(realAudit.warnCount, 0, `Unexpected real workspace ID warns: ${JSON.stringify(realAudit.conflicts)}`);
+
+  // 13c) Synthetic conflict detection (rx clash, tx clash, tx/rx cross, cross-board CAN2, missing ID, DM echo, source mismatch, RTT merge)
+  const syn = idMod.detectCanIdConflicts([
+    { key: "m1", label: "M3508 #5", board: "GIMBAL", kind: "dji", bus: "CAN1", txId: 5, rxId: 0x205, wireTxId: 0x1ff, groupTxId: 0x1ff, required: true },
+    { key: "m2", label: "GM6020 #1", board: "GIMBAL", kind: "dji", bus: "CAN1", txId: 1, rxId: 0x205, wireTxId: 0x1ff, groupTxId: 0x1ff, required: true },
+    { key: "imu", label: "DM-IMU", board: "GIMBAL", kind: "dmImu", bus: "CAN2", txId: 0x06, rxId: 0x14, wireTxId: 0x06, required: true },
+    { key: "yaw", label: "Yaw", board: "GIMBAL", kind: "dm", bus: "CAN2", txId: 0x06, rxId: 0x16, wireTxId: 0x06, online: true, echoId: 0x03, required: true },
+    { key: "bad", label: "BadMotor", board: "GIMBAL", kind: "dm", bus: "CAN1", txId: 0, rxId: 0, wireTxId: 0, required: true },
+    { key: "cross", label: "Pitch", board: "GIMBAL", kind: "dm", bus: "CAN1", txId: 0x205, rxId: 0x19, wireTxId: 0x205, required: true },
+  ]);
+  const codes = new Set(syn.conflicts.map((c) => c.code));
+  assert(codes.has("rx_conflict"), "Must catch M3508 ID5 vs GM6020 ID1 RX conflict");
+  assert(codes.has("tx_conflict"), "Must catch DM-IMU vs Yaw TX conflict");
+  assert(codes.has("dm_echo_mismatch"), "Must catch DM online feedback echo ID mismatch");
+  assert(codes.has("missing_id"), "Must catch missing/zero ID on required motor");
+  assert(codes.has("tx_rx_conflict"), "Must catch TX/RX cross collision");
+
+  const crossBad = idMod.detectCanIdConflicts([
+    { key: "imu", label: "DM-IMU", board: "GIMBAL", kind: "dmImu", bus: "CAN2", txId: 0x04, rxId: 0x14, wireTxId: 0x04 },
+    { key: "chX", label: "ChX", board: "CHASSIS", kind: "dm", bus: "CAN2", txId: 0x14, rxId: 0x24, wireTxId: 0x14 },
+    { key: "c1", label: "GComm", board: "GIMBAL", kind: "canComm", bus: "CAN2", txId: 0x312, rxId: 0x311, wireTxId: 0x312 },
+    { key: "c2", label: "CComm", board: "CHASSIS", kind: "canComm", bus: "CAN2", txId: 0x311, rxId: 0x312, wireTxId: 0x311 },
+  ], { checkCrossBoardCan2: true });
+  assert.strictEqual(crossBad.conflicts.length, 1, "Cross-board CAN2 must ignore intended 0x311<->0x312 and catch 0x14 collision");
+  assert.strictEqual(crossBad.conflicts[0].code, "cross_board_can2");
+
+  const rttMerged = idMod.buildFullIdAudit({
+    workspaceDir: cfg.workspaceDir,
+    activeBoard: "GIMBAL",
+    connected: true,
+    runtimeOk: true,
+    runtimeSlots: realScan.boards.GIMBAL.map((x) => x.key === "dmImu" ? { ...x, rxId: 0x19 } : x),
+    rttSnapshot: rttSnap,
+    staticScan: realScan,
+  });
+  assert(rttMerged.conflicts.some((c) => c.code === "rtt_id_crash"), "RTT crash alerts must merge into audit conflicts");
+  assert(rttMerged.conflicts.some((c) => c.code === "source_runtime_mismatch"), "Source vs runtime ID diff must warn");
+
+  // 13d) UI & RPC wiring checks
+  assert(idxV12.includes('id="canIdAuditCard"') && idxV12.includes('id="youthIdAuditStrip"') && idxV12.includes('id="rttLogConsole"'), "index.html missing CAN ID audit / RTT UI elements");
+  assert(srvSrc.includes('case "canId.audit":') && srvSrc.includes('case "rtt.clear":'), "server.js missing canId.audit / rtt.clear RPCs");
+  assert(appV12.includes("renderIdAuditPanel") && appV12.includes("renderYouthIdStrip") && appV12.includes('addEventListener("id_audit"'), "app.js missing ID audit / RTT handlers");
+  console.log(`  OK CAN ID audit & RTT conflict detection (gimbal=${realScan.boards.GIMBAL.length}, chassis=${realScan.boards.CHASSIS.length}, realErr=0, synthetic+wrap+crash OK)`);
 
   console.log("\nALL OFFLINE VERIFICATION CHECKS PASSED!");
 }

@@ -249,6 +249,7 @@ function createServer({ engine, onShutdownRequest = null }) {
     broadcast("log", { ...entry, ts: Date.now() });
   });
   engine.on("progress", (prog) => broadcast("progress", prog));
+  engine.on("id_audit", (audit) => broadcast("id_audit", audit));
 
   const serial = new SerialBridgeClient((ev, data) => broadcast(ev, data));
   const gitMgr = new GitHubGitManager(() => engine.config.workspaceDir, () => ROOT_DIR);
@@ -444,6 +445,22 @@ function createServer({ engine, onShutdownRequest = null }) {
 
       case "comm.pcTest":
         return engine.testPcComm({ timeoutMs: Number(params.timeoutMs || 1500) });
+
+      case "canId.audit": {
+        const audit = await engine.refreshCanIdAudit({
+          forceStatic: true,
+          forceRuntime: Boolean(engine.connected),
+          pollRtt: Boolean(engine.connected),
+        });
+        broadcast("status", engine.getStatus());
+        return audit;
+      }
+
+      case "rtt.clear": {
+        const audit = engine.clearRttLogs();
+        broadcast("status", engine.getStatus());
+        return audit;
+      }
 
       case "ram.write":
         return engine.writeParamRam(params.key, params.value);

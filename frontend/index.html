@@ -325,6 +325,7 @@
             <span id="youthBoardBadge" class="pill pill-dim">CHASSIS</span>
           </div>
           <div id="youthCommGrid" class="youth-comm-grid"></div>
+          <div id="youthIdAuditStrip" class="youth-id-strip"></div>
           <div id="youthMotorsBody" class="youth-motors-sections"></div>
           <div class="youth-footer-bar">
             <span data-i18n="youth.footer_left">青春版 · 仅显示电机与通信状态｜切换右上角「完整版」可使用烧录、标定、示波器与 Git</span>
@@ -409,6 +410,43 @@
                 <button id="btnRefreshBackups" class="btn btn-sm btn-ghost" data-i18n="dash.backup_refresh">刷新备份</button>
               </div>
               <div id="backupsList" class="backup-list"></div>
+            </div>
+          </div>
+
+          <!-- Module CAN ID Verification & RTT Auto Conflict Detection -->
+          <div class="chamfer-card" id="canIdAuditCard">
+            <div class="card-head">
+              <div class="btn-row" style="flex-wrap:wrap">
+                <span class="card-title" id="idAuditCardTitle">模块 CAN ID 核验 &amp; RTT 自动冲突检测</span>
+                <span id="badgeIdAudit" class="pill pill-dim">待检测</span>
+                <span id="badgeRttState" class="pill pill-off">RTT 未连接</span>
+              </div>
+              <div class="btn-row" style="flex-wrap:wrap">
+                <button type="button" id="btnIdAuditScan" class="btn btn-sm btn-gold">立即核验 (源码+实板+RTT)</button>
+                <button type="button" id="btnRttClear" class="btn btn-sm btn-ghost">清空 RTT</button>
+              </div>
+            </div>
+            <p class="card-desc" id="idAuditCardDesc">自动检查全部电机、外置 IMU（DM-IMU-L1）、板间 CANComm、超级电容与功率计的物理总线 ID，结合 SEGGER RTT 实时捕获启动期与运行期 ID 冲突告警。</p>
+            <div id="idConflictBox" class="id-conflict-box hidden"></div>
+            <div class="id-scope-bar">
+              <div class="seg-switch" id="idAuditScopeSwitch">
+                <button type="button" class="seg-btn active" data-id-scope="active">当前板</button>
+                <button type="button" class="seg-btn" data-id-scope="GIMBAL">云台源码</button>
+                <button type="button" class="seg-btn" data-id-scope="CHASSIS">底盘源码</button>
+                <button type="button" class="seg-btn" data-id-scope="CAN2">双板 CAN2</button>
+              </div>
+              <span class="mini-note" id="idAuditMetaNote" style="margin:0;padding:3px 8px">源码扫描 + 实板寄存器 + DM 回显 ID + RTT 告警</span>
+            </div>
+            <div id="idAuditTableWrap" class="id-audit-table-wrap"></div>
+            <div class="rtt-section">
+              <div class="rtt-bar">
+                <div class="btn-row" style="flex-wrap:wrap">
+                  <button type="button" id="btnToggleRttLog" class="btn btn-sm btn-ghost">展开 RTT 实时日志 ▼</button>
+                  <label class="git-check-row"><input id="chkRttWarnOnly" type="checkbox" /><span>仅显示警告/错误</span></label>
+                </div>
+                <span id="rttLineCount" class="mini-note" style="margin:0;padding:2px 8px">0 行</span>
+              </div>
+              <pre id="rttLogConsole" class="rtt-console hidden"></pre>
             </div>
           </div>
         </section>

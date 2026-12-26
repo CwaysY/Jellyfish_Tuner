@@ -9,6 +9,8 @@ const { inspectElf, decodeFwIdentity } = require("./elf_inspector");
 const { OpenOcdSession, scanProbes, listOpenOcdProcesses, killOwnedOpenOcd } = require("./openocd_client");
 const configMgr = require("./config_manager");
 const toolchainMgr = require("./toolchain_manager");
+const { RttReader } = require("./rtt_reader");
+const canIdAudit = require("./can_id_audit");
 
 const HOST_FIRMWARE_DIR = path.resolve(__dirname, "..", "data", "firmware");
 const DEFAULT_ELF_FILENAME = "basic_framework.elf";
@@ -1461,6 +1463,14 @@ class TunerEngine extends EventEmitter {
 
     this.connected = false;
     this.elfInfo = null;
+    this.rttReader = new RttReader();
+    this._rttLastPollAt = 0;
+    this._lastRttAlertKeySet = new Set();
+    this._runtimeCanRegistry = { ok: false, slots: [], count: 0 };
+    this._cachedStaticIdScan = null;
+    this._cachedStaticIdScanAt = 0;
+    this._idAuditTimer = null;
+    this.lastIdAudit = null;
     this._clearRuntimeState();
     this.disconnectReason = null;
     this.linkHealth = { state: "disconnected", errStreak: 0, lastOkAt: 0, lastError: null };
@@ -1622,6 +1632,23 @@ class TunerEngine extends EventEmitter {
       addDirWatch(path.join(ws, "application", "gimbal"), new Set(["gimbal.c"]), scheduleCheck);
       addDirWatch(path.join(ws, "modules", "motor"), new Set(["motor_def.h"]), scheduleCheck);
       addDirWatch(path.join(ws, "application"), new Set(["robot_param.h"]), scheduleCheck);
+
+      const scheduleIdAudit = () => {
+        if (this._idAuditTimer) clearTimeout(this._idAuditTimer);
+        this._idAuditTimer = setTimeout(() => {
+          this._idAuditTimer = null;
+          this._cachedStaticIdScan = null;
+          const audit = this._computeStaticIdAudit();
+          this.emit("id_audit", audit);
+        }, 160);
+        if (typeof this._idAuditTimer.unref === "function") this._idAuditTimer.unref();
+      };
+      addDirWatch(path.join(ws, "application", "chassis"), new Set(["chassis.c", "chassis.h"]), scheduleIdAudit);
+      addDirWatch(path.join(ws, "application", "shoot"), new Set(["shoot.c"]), scheduleIdAudit);
+      addDirWatch(path.join(ws, "application", "cmd"), new Set(["robot_cmd.c"]), scheduleIdAudit);
+      addDirWatch(path.join(ws, "modules", "DM-IMU-L1"), new Set(["dm_imu.h"]), scheduleIdAudit);
+      addDirWatch(path.join(ws, "application", "gimbal"), new Set(["gimbal.c"]), scheduleIdAudit);
+      addDirWatch(path.join(ws, "application"), new Set(["robot_param.h"]), scheduleIdAudit);
     }
 
     const cfgElf = this.config.elfPath || "";
@@ -1667,6 +1694,10 @@ class TunerEngine extends EventEmitter {
       clearTimeout(this._elfRetryTimer);
       this._elfRetryTimer = null;
     }
+    if (this._idAuditTimer) {
+      clearTimeout(this._idAuditTimer);
+      this._idAuditTimer = null;
+    }
   }
 
   dispose() {
@@ -1695,6 +1726,96 @@ class TunerEngine extends EventEmitter {
     this.verifiedElfInfo = null;
     this.pitchLimitState = null;
     this.lastTelemetry = null;
+    if (this.rttReader) this.rttReader.reset();
+    this._rttLastPollAt = 0;
+    if (this._lastRttAlertKeySet) this._lastRttAlertKeySet.clear();
+    this._runtimeCanRegistry = { ok: false, slots: [], count: 0 };
+    this._lastIdAudit = null;
+    this.lastIdAudit = null;
+  }
+
+  _getStaticIdScan(force = false) {
+    const now = Date.now();
+    if (!force && this._cachedStaticIdScan && now - this._cachedStaticIdScanAt < 2500) {
+      return this._cachedStaticIdScan;
+    }
+    const scan = canIdAudit.scanWorkspaceCanIds(this.config.workspaceDir);
+    this._cachedStaticIdScan = scan;
+    this._cachedStaticIdScanAt = now;
+    return scan;
+  }
+
+  _computeStaticIdAudit() {
+    const board = (this.connected && this.mcuIdentity?.boardName) ? this.mcuIdentity.boardName : (this.config.activeBoard || "CHASSIS");
+    const audit = canIdAudit.buildFullIdAudit({
+      workspaceDir: this.config.workspaceDir,
+      activeBoard: board,
+      connected: this.connected,
+      runtimeSlots: this._runtimeCanRegistry?.slots || [],
+      runtimeOk: Boolean(this._runtimeCanRegistry?.ok),
+      runtimeMeta: this.motorMeta,
+      telemetry: this.lastTelemetry,
+      rttSnapshot: this.rttReader ? this.rttReader.getSnapshot() : null,
+      staticScan: this._getStaticIdScan(false),
+    });
+    this.lastIdAudit = audit;
+    return audit;
+  }
+
+  clearRttLogs() {
+    if (this.rttReader) this.rttReader.clearLogs();
+    if (this._lastRttAlertKeySet) this._lastRttAlertKeySet.clear();
+    const audit = this._computeStaticIdAudit();
+    this.emit("id_audit", audit);
+    return audit;
+  }
+
+  async refreshCanIdAudit({ forceStatic = false, forceRuntime = false, pollRtt = false } = {}) {
+    const pollElf = this.verifiedElfInfo || this.elfInfo;
+    if (this.connected && this.session && pollElf) {
+      if (pollRtt) {
+        this._rttLastPollAt = Date.now();
+        try {
+          const rttAddr = pollElf.symbols?.["_SEGGER_RTT"]?.addr || 0;
+          const res = await this.rttReader.poll(this.session, rttAddr);
+          for (const a of res.newAlerts || []) {
+            if (!this._lastRttAlertKeySet.has(a.key)) {
+              this._lastRttAlertKeySet.add(a.key);
+              const lvl = a.severity === "error" ? "error" : "warn";
+              this._log(a.message, lvl, "rtt");
+            }
+          }
+        } catch (err) {
+          this.rttReader.state = "error";
+          this.rttReader.lastError = err.message;
+        }
+      }
+      if (forceRuntime || !this._runtimeCanRegistry?.ok) {
+        try {
+          const board = this.mcuIdentity?.boardName || this.config.activeBoard || "CHASSIS";
+          this._runtimeCanRegistry = await canIdAudit.readRuntimeCanRegistry(
+            this.session, pollElf, this.ptrs, this.motorMeta, board
+          );
+        } catch {
+          // leave previous registry state
+        }
+      }
+    }
+    const board = (this.connected && this.mcuIdentity?.boardName) ? this.mcuIdentity.boardName : (this.config.activeBoard || "CHASSIS");
+    const audit = canIdAudit.buildFullIdAudit({
+      workspaceDir: this.config.workspaceDir,
+      activeBoard: board,
+      connected: this.connected,
+      runtimeSlots: this._runtimeCanRegistry?.slots || [],
+      runtimeOk: Boolean(this._runtimeCanRegistry?.ok),
+      runtimeMeta: this.motorMeta,
+      telemetry: this.lastTelemetry,
+      rttSnapshot: this.rttReader ? this.rttReader.getSnapshot() : null,
+      staticScan: this._getStaticIdScan(forceStatic),
+    });
+    this.lastIdAudit = audit;
+    this.emit("id_audit", audit);
+    return audit;
   }
 
   _serializeConn(fn) {
@@ -1721,12 +1842,17 @@ class TunerEngine extends EventEmitter {
     fs.writeFileSync(this.configPath, JSON.stringify(this.config, null, 2), "utf8");
     if (this.config.workspaceDir !== prevWs || this.config.activeCar !== prevCar || this.config.elfPath !== prevElf) {
       this._lastGimbalMotorsSig = "";
+      this._cachedStaticIdScan = null;
+      this._cachedStaticIdScanAt = 0;
+      this.lastIdAudit = null;
       this._setupWorkspaceWatch();
+    } else if (next && next.activeBoard) {
+      this.lastIdAudit = null;
     }
   }
 
-  _log(text, level = "info") {
-    this.emit("log", { src: "tuner", level, text });
+  _log(text, level = "info", src = "tuner") {
+    this.emit("log", { src, level, text });
   }
 
   _resolvedToolsConfig() {
@@ -1938,6 +2064,7 @@ class TunerEngine extends EventEmitter {
         scannedAt: this.probeScan.scannedAt,
       } : null,
       openocdProcesses: this.cachedOpenOcdProcs,
+      idAudit: this.lastIdAudit || this._computeStaticIdAudit(),
     };
   }
 
@@ -1989,6 +2116,10 @@ class TunerEngine extends EventEmitter {
       await this._disconnectImpl().catch(() => {});
       throw fatalErr;
     }
+    // Capture boot RTT logs + live can_instance[] registry immediately after SWD attach
+    try {
+      await this.refreshCanIdAudit({ forceStatic: true, forceRuntime: true, pollRtt: true });
+    } catch {}
     this.startPolling();
     this.emit("status", this.getStatus());
     return this.getStatus();
@@ -2540,6 +2671,48 @@ class TunerEngine extends EventEmitter {
 
       this.lastTelemetry = snap;
       this.emit("telemetry", snap);
+
+      // Periodic non-invasive RTT drain & runtime CAN ID registry refresh (~350ms cadence)
+      const nowAudit = Date.now();
+      if (nowAudit - this._rttLastPollAt >= 350 && !this._autoDisconnecting) {
+        const hadRtOk = Boolean(this._runtimeCanRegistry?.ok);
+        this._rttLastPollAt = nowAudit;
+        try {
+          const rttAddr = pollElf.symbols?.["_SEGGER_RTT"]?.addr || 0;
+          const res = await this.rttReader.poll(this.session, rttAddr);
+          for (const a of res.newAlerts || []) {
+            if (!this._lastRttAlertKeySet.has(a.key)) {
+              this._lastRttAlertKeySet.add(a.key);
+              this._log(a.message, a.severity === "error" ? "error" : "warn", "rtt");
+            }
+          }
+          if (!hadRtOk && pollElf.symbols?.["can_instance"]) {
+            this._runtimeCanRegistry = await canIdAudit.readRuntimeCanRegistry(
+              this.session, pollElf, this.ptrs, this.motorMeta, board
+            );
+          }
+          const rtChanged = Boolean(this._runtimeCanRegistry?.ok) !== hadRtOk;
+          const echoChanged = !this._lastEchoCheckAt || (nowAudit - this._lastEchoCheckAt >= 1500);
+          if ((res.readBytes || 0) > 0 || (res.newAlerts || []).length > 0 || rtChanged || echoChanged || !this.lastIdAudit) {
+            this._lastEchoCheckAt = nowAudit;
+            const audit = canIdAudit.buildFullIdAudit({
+              workspaceDir: this.config.workspaceDir,
+              activeBoard: board,
+              connected: this.connected,
+              runtimeSlots: this._runtimeCanRegistry?.slots || [],
+              runtimeOk: Boolean(this._runtimeCanRegistry?.ok),
+              runtimeMeta: this.motorMeta,
+              telemetry: snap,
+              rttSnapshot: this.rttReader.getSnapshot(),
+              staticScan: this._getStaticIdScan(false),
+            });
+            this.lastIdAudit = audit;
+            this.emit("id_audit", audit);
+          }
+        } catch {
+          // RTT errors must never break telemetry polling
+        }
+      }
       return snap;
   }
 

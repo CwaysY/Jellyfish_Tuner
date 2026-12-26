@@ -15,6 +15,8 @@ const COMMON_EXPRS = [
   "g_fw_id_check",
   "hcan1",
   "hcan2",
+  "_SEGGER_RTT",
+  "can_instance",
 ];
 
 const GIMBAL_EXPRS = [
@@ -65,6 +67,7 @@ const GIMBAL_EXPRS = [
   "g_pc_comm_online",
   "g_pc_comm_rx_cnt",
   "g_pc_comm_tx_cnt",
+  "cmd_can_comm",
 ];
 
 const CHASSIS_EXPRS = [
@@ -129,6 +132,9 @@ const CHASSIS_EXPRS = [
   "g_chassis_comm_test_ok",
   "g_chassis_dual_online",
   "g_chassis_comm_rx_cnt",
+  "chassis_can_comm",
+  "s_cap",
+  "s_pm",
 ];
 
 // Struct offsets resolved at runtime via DWARF (independent of struct alignment changes)
@@ -178,6 +184,7 @@ const STRUCT_OFFSETS = [
   { key: "CAN_HANDLE", type: "CANInstance", field: "can_handle" },
   { key: "CAN_TX_ID", type: "CANInstance", field: "tx_id" },
   { key: "CAN_RX_ID", type: "CANInstance", field: "rx_id" },
+  { key: "CAN_OWNER", type: "CANInstance", field: "id" },
   { key: "DM_IMU_YAW", type: "imu_t", field: "yaw" },
   { key: "DM_IMU_YAW_TOTAL", type: "imu_t", field: "yaw_total" },
   { key: "DM_IMU_PITCH", type: "imu_t", field: "pitch" },
@@ -338,13 +345,24 @@ function inspectElf(elfPath, tools) {
 
   fs.mkdirSync(CACHE_DIR, { recursive: true });
   const cacheFile = path.join(CACHE_DIR, `${sha256.slice(0, 16)}.json`);
+  let legacyCache = null;
   if (fs.existsSync(cacheFile)) {
     try {
       const cached = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
-      if (cached.sha256 === sha256 && cached.schema === 10) {
+      if (cached.sha256 === sha256 && cached.schema === 12) {
         return { ...cached, elfPath, mtimeMs: stat.mtimeMs };
       }
+      if (cached.sha256 === sha256 && (cached.schema === 10 || cached.schema === 11)) {
+        legacyCache = { ...cached, elfPath, mtimeMs: stat.mtimeMs };
+      }
     } catch { /* rebuild cache */ }
+  }
+  const hasArmTools = Boolean(
+    tools && tools.armNmExe && fs.existsSync(tools.armNmExe) &&
+    tools.armGdbExe && fs.existsSync(tools.armGdbExe)
+  );
+  if (!hasArmTools && legacyCache) {
+    return legacyCache;
   }
 
   // 1. Run nm for section writability inventory
@@ -416,8 +434,23 @@ function inspectElf(elfPath, tools) {
     parseGdbOutput(runGdbBatch(tools.armGdbExe, elfPath, b), symbols, offsets);
   }
 
+  // Fallback to nm symbol table for static symbols that LTO/DWARF omitted from global GDB scope
+  for (const nmName of ["_SEGGER_RTT", "can_instance", "s_cap", "s_pm", "chassis_can_comm", "cmd_can_comm"]) {
+    if (!symbols[nmName] && nmSymbols[nmName]) {
+      const nm = nmSymbols[nmName];
+      symbols[nmName] = {
+        addr: nm.addr,
+        size: nm.size || (nmName === "can_instance" ? 64 : nmName === "_SEGGER_RTT" ? 168 : 4),
+        hex: "0x" + nm.addr.toString(16).padStart(8, "0"),
+        type: (nm.size === 4) ? "u32" : "blob",
+        cType: nmName === "can_instance" ? "CANInstance *[16]" : (nm.size === 4 ? "void *" : "blob"),
+        writable: nm.writable,
+      };
+    }
+  }
+
   const result = {
-    schema: 10,
+    schema: 12,
     elfPath,
     size: stat.size,
     mtimeMs: stat.mtimeMs,

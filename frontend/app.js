@@ -39,6 +39,11 @@ const state = {
   commAutoProgress: "",
   commConnSeq: 0,
   commAutoTestedSeq: 0,
+  idAudit: null,
+  idAuditScope: "active",
+  rttLogOpen: false,
+  rttWarnOnly: false,
+  lastIdConflictToastKey: "",
   prevGimbalMotorsSig: null,
   canvasMonoFont: '"Cascadia Mono", "Consolas", "Noto Sans SC", "Microsoft YaHei", monospace',
   fontSizePx: 17,
@@ -612,6 +617,7 @@ function syncManagedButtons() {
   if ($("btnCloseCom")) $("btnCloseCom").disabled = !state.status?.serialOpen;
   if (typeof syncUpdateControlsLabel === "function") syncUpdateControlsLabel();
   if (typeof renderDualCommStatus === "function" && state.status) renderDualCommStatus(state.status, state.telem);
+  if (typeof renderIdAuditPanel === "function" && state.idAudit) renderIdAuditPanel(state.idAudit);
 }
 
 async function withBusy(btn, busyLabel, actionTitle, fn) {
@@ -1320,7 +1326,12 @@ function renderStatus(st) {
   } else if (idMatch && idMatch.ok) {
     badgeId.className = "pill pill-ok";
     badgeId.textContent = `JFT1 ✓ ${st.mcuIdentity.carName}/${st.mcuIdentity.boardName}`;
-    showBanner("");
+    if (st.idAudit && st.idAudit.errorCount > 0) {
+      const firstErr = (st.idAudit.conflicts || []).find((c) => c.severity === "error");
+      showBanner(firstErr ? firstErr.message : tl(`检测到 ${st.idAudit.errorCount} 项 CAN ID / RTT 冲突！`, `${st.idAudit.errorCount} CAN ID / RTT conflict(s) detected!`), "error");
+    } else {
+      showBanner("");
+    }
     state.lastIdentityAlertKey = null;
   } else {
     badgeId.className = "pill pill-err";
@@ -1356,6 +1367,7 @@ function renderStatus(st) {
 
   renderDmCanButtons();
   renderDualCommStatus(st, state.telem);
+  if (st.idAudit) handleIdAuditUpdate(st.idAudit, { notify: false });
   renderTunerGroups();
   renderScopePicker();
   renderPitchLimitCompare();
@@ -1776,6 +1788,334 @@ $("btnResetCommFails")?.addEventListener("click", () => {
   showToast(tl("已清零通信失败计数", "Communication Fail Counter Reset"), "", "ok", 1800);
 });
 
+function fmtCanIdHex(id) {
+  return Number.isInteger(id) ? "0x" + id.toString(16).toUpperCase().padStart(id > 0xff ? 3 : 2, "0") : "--";
+}
+
+function getModuleIdAlert(key) {
+  return (state.idAudit && state.idAudit.statusByKey && state.idAudit.statusByKey[key]) || null;
+}
+
+function renderIdConflictFlagHtml(key) {
+  const al = getModuleIdAlert(key);
+  if (!al || al.severity === "ok") return "";
+  const isErr = al.severity === "error";
+  const tip = escHtml((al.reasons || []).join("\n"));
+  const txt = isErr ? tl("ID 冲突!", "ID Clash!") : tl("ID 告警", "ID Warn");
+  return `<span class="motor-id-flag ${isErr ? "is-err" : "is-warn"}" title="${tip}">${txt}</span>`;
+}
+
+function handleIdAuditUpdate(audit, { notify = true } = {}) {
+  if (!audit) return;
+  state.idAudit = audit;
+  renderIdAuditPanel(audit);
+  renderYouthIdStrip(audit);
+
+  if (notify && audit.errorCount > 0) {
+    const errs = (audit.conflicts || []).filter((c) => c.severity === "error");
+    const sig = errs.map((c) => `${c.code}:${c.bus}:${(c.ids || []).join(",")}:${(c.modules || []).join(",")}`).sort().join("|");
+    if (sig && sig !== state.lastIdConflictToastKey) {
+      state.lastIdConflictToastKey = sig;
+      const first = errs[0];
+      showToast(tl("检测到 CAN ID / RTT 冲突", "CAN ID / RTT Conflict"), first.message, "err", 7500);
+      showBanner(first.message, "error");
+    }
+  } else if (audit.errorCount === 0) {
+    state.lastIdConflictToastKey = "";
+    const curBanner = $("globalBanner")?.textContent || "";
+    if (/CAN ID|ID 冲突|RTT 捕获/.test(curBanner) && (!state.status?.connected || state.status?.identityMatch?.ok)) {
+      showBanner("");
+    }
+  }
+}
+
+function renderYouthIdStrip(audit) {
+  const strip = $("youthIdAuditStrip");
+  if (!strip) return;
+  const a = audit || state.idAudit;
+  const rtt = a?.rtt || null;
+  const errCnt = a?.errorCount || 0;
+  const warnCnt = a?.warnCount || 0;
+
+  let cls = "";
+  let badgeCls = "pill-dim";
+  let badgeTxt = tl("待检测", "Pending");
+  let msg = tl("未发现电机 / IMU ID 冲突", "No Motor / IMU ID conflicts");
+  if (errCnt > 0) {
+    cls = "is-err"; badgeCls = "pill-err";
+    badgeTxt = tl(`✕ ${errCnt} 项 ID 冲突`, `✕ ${errCnt} Conflict(s)`);
+    const first = (a.conflicts || []).find((c) => c.severity === "error");
+    msg = first ? first.message : msg;
+  } else if (warnCnt > 0) {
+    cls = "is-warn"; badgeCls = "pill-warn";
+    badgeTxt = tl(`⚠ ${warnCnt} 项告警`, `⚠ ${warnCnt} Warn(s)`);
+    const first = (a.conflicts || []).find((c) => c.severity === "warn");
+    msg = first ? first.message : msg;
+  } else if (a?.sourceOk || a?.runtimeOk) {
+    cls = "is-ok"; badgeCls = "pill-ok";
+    badgeTxt = tl("✓ ID 核验正常", "✓ IDs Clean");
+    msg = a.connected && a.runtimeOk
+      ? tl(`源码 + 实板 ${a.runtimeCount} 项 + RTT 正常无冲突`, `Source + ${a.runtimeCount} live slots + RTT clean`)
+      : tl("源码静态核验正常（连 SWD 后自动结合 RTT 检测）", "Static source clean (connect SWD for live RTT check)");
+  }
+
+  const rttPill = !a?.connected
+    ? `<span class="pill pill-off">${tl("RTT 未连", "RTT Off")}</span>`
+    : rtt?.crashCount > 0
+      ? `<span class="pill pill-err">${tl(`RTT 崩:${rtt.crashCount}`, `RTT Crash:${rtt.crashCount}`)}</span>`
+      : rtt?.state === "active"
+        ? `<span class="pill pill-ok">${tl(`RTT 监听(${rtt.totalLines})`, `RTT Live(${rtt.totalLines})`)}</span>`
+        : `<span class="pill pill-warn">RTT ${escHtml(rtt?.state || "--")}</span>`;
+
+  strip.className = `youth-id-strip ${cls}`;
+  strip.innerHTML = `
+    <div class="youth-id-strip-main">
+      <strong>${tl("CAN ID & RTT 检测", "CAN ID & RTT Check")}</strong>
+      <span class="pill ${badgeCls}">${escHtml(badgeTxt)}</span>
+      ${rttPill}
+      <span class="youth-id-strip-msg">${escHtml(msg)}</span>
+    </div>
+    <button type="button" class="btn btn-sm btn-ghost" data-youth-id-act="scan">${tl("立即核验", "Verify Now")}</button>
+  `;
+}
+
+function renderIdAuditPanel(audit) {
+  const card = $("canIdAuditCard");
+  if (!card) return;
+  const a = audit || state.idAudit;
+  const badge = $("badgeIdAudit");
+  const rttBadge = $("badgeRttState");
+  const conflictBox = $("idConflictBox");
+  const wrap = $("idAuditTableWrap");
+  const metaNote = $("idAuditMetaNote");
+  const pre = $("rttLogConsole");
+  const lineCnt = $("rttLineCount");
+  const toggleBtn = $("btnToggleRttLog");
+
+  if ($("idAuditCardTitle")) $("idAuditCardTitle").textContent = tl("模块 CAN ID 核验 & RTT 自动冲突检测", "Module CAN ID Audit & RTT Conflict Detection");
+  if ($("idAuditCardDesc")) $("idAuditCardDesc").textContent = tl("自动检查全部电机、外置 IMU（DM-IMU-L1）、板间 CANComm、超级电容与功率计的物理总线 ID，结合 SEGGER RTT 实时捕获启动期与运行期 ID 冲突告警。", "Checks CAN bus IDs of all motors, external DM-IMU-L1, CANComm, SuperCap & PowerMeter, combined with live SEGGER RTT crash/fault detection.");
+  if ($("btnIdAuditScan")) $("btnIdAuditScan").textContent = tl("立即核验 (源码+实板+RTT)", "Verify (Source+MCU+RTT)");
+  if ($("btnRttClear")) $("btnRttClear").textContent = tl("清空 RTT", "Clear RTT");
+
+  if (!a) {
+    if (badge) { badge.className = "pill pill-dim"; badge.textContent = tl("待检测", "Pending"); }
+    if (wrap) wrap.innerHTML = `<div class="mini-note" style="margin:8px">${tl("等待加载工作区固件源码...", "Waiting for workspace scan...")}</div>`;
+    return;
+  }
+
+  const errCnt = a.errorCount || 0;
+  const warnCnt = a.warnCount || 0;
+  card.classList.toggle("is-id-conflict", errCnt > 0);
+  card.classList.toggle("is-id-warn", errCnt === 0 && warnCnt > 0);
+
+  if (badge) {
+    if (errCnt > 0) {
+      badge.className = "pill pill-err";
+      badge.textContent = tl(`✕ ${errCnt} 项冲突${warnCnt ? ` · ${warnCnt} 告警` : ""}`, `✕ ${errCnt} Conflict(s)${warnCnt ? ` · ${warnCnt} Warn` : ""}`);
+    } else if (warnCnt > 0) {
+      badge.className = "pill pill-warn";
+      badge.textContent = tl(`⚠ ${warnCnt} 项告警`, `⚠ ${warnCnt} Warning(s)`);
+    } else {
+      badge.className = "pill pill-ok";
+      badge.textContent = tl("✓ 全部正常 · 无冲突", "✓ Clean · No Conflicts");
+    }
+  }
+
+  const rtt = a.rtt || null;
+  if (rttBadge) {
+    if (!a.connected) {
+      rttBadge.className = "pill pill-off";
+      rttBadge.textContent = tl("RTT 未连接", "RTT Disconnected");
+    } else if (rtt?.crashCount > 0) {
+      rttBadge.className = "pill pill-err";
+      rttBadge.textContent = tl(`RTT 捕获 ID 冲突 (${rtt.crashCount})`, `RTT ID Crash (${rtt.crashCount})`);
+    } else if (rtt?.state === "active") {
+      rttBadge.className = rtt.faultCount > 0 ? "pill pill-warn" : "pill pill-ok";
+      rttBadge.textContent = rtt.faultCount > 0
+        ? tl(`RTT 监听中 · 故障 ${rtt.faultCount}`, `RTT Live · Fault ${rtt.faultCount}`)
+        : tl(`RTT 监听中 · ${rtt.cbAddr || "OK"}`, `RTT Live · ${rtt.cbAddr || "OK"}`);
+    } else if (rtt?.state === "no_symbol") {
+      rttBadge.className = "pill pill-warn";
+      rttBadge.textContent = tl("ELF 无 _SEGGER_RTT", "No _SEGGER_RTT");
+    } else {
+      rttBadge.className = "pill pill-warn";
+      rttBadge.textContent = `RTT: ${rtt?.state || "--"}`;
+    }
+  }
+
+  // Conflict details box
+  const conflicts = a.conflicts || [];
+  if (conflictBox) {
+    if (!conflicts.length) {
+      conflictBox.classList.add("hidden");
+      conflictBox.innerHTML = "";
+    } else {
+      conflictBox.classList.remove("hidden");
+      conflictBox.classList.toggle("is-warn-only", errCnt === 0);
+      conflictBox.innerHTML = conflicts.map((c) => `
+        <div class="id-conflict-item ${c.severity === "warn" ? "is-warn" : ""}">
+          <strong>${c.severity === "error" ? "✕" : "⚠"} ${escHtml(c.message)}</strong>
+          <span>[${escHtml(c.scope || "")}] ${escHtml(c.hint || "")}${c.raw ? ` · RAW: ${escHtml(c.raw)}` : ""}</span>
+        </div>
+      `).join("");
+    }
+  }
+
+  // Scope selection
+  const activeBoard = a.activeBoard === "ONE" ? "GIMBAL" : (a.activeBoard || "CHASSIS");
+  const scope = state.idAuditScope || "active";
+  document.querySelectorAll("#idAuditScopeSwitch [data-id-scope]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.idScope === scope);
+  });
+  let rows = [];
+  if (scope === "GIMBAL") rows = a.boards?.GIMBAL || [];
+  else if (scope === "CHASSIS") rows = a.boards?.CHASSIS || [];
+  else if (scope === "CAN2") {
+    rows = [...(a.boards?.GIMBAL || []), ...(a.boards?.CHASSIS || [])].filter((r) => r.bus === "CAN2" || r.live?.bus === "CAN2");
+  } else {
+    rows = a.activeBoard === "ONE"
+      ? [...(a.boards?.GIMBAL || []), ...(a.boards?.CHASSIS || [])]
+      : (a.boards?.[activeBoard] || []);
+  }
+
+  if (metaNote) {
+    metaNote.textContent = a.connected && a.runtimeOk
+      ? tl(`实板已读出 ${a.runtimeCount}/16 个 CAN 实例 · 当前视图 ${rows.length} 项`, `MCU registry ${a.runtimeCount}/16 · Showing ${rows.length}`)
+      : a.connected
+        ? tl(`已连接（使用 motorMeta 回退核验）· 当前视图 ${rows.length} 项`, `Connected (motorMeta fallback) · ${rows.length} items`)
+        : tl(`离线源码预检模式 · 当前视图 ${rows.length} 项`, `Offline source pre-check · ${rows.length} items`);
+  }
+
+  if (wrap) {
+    if (!rows.length) {
+      wrap.innerHTML = `<div class="mini-note" style="margin:8px">${tl("当前视图无 CAN 模块记录", "No CAN modules in this view")}</div>`;
+    } else {
+      const trs = rows.map((r) => {
+        const rowCls = r.status === "error" ? "row-err" : r.status === "warn" ? "row-warn" : "";
+        const txText = r.kind === "dji"
+          ? `${r.txId ?? "--"} → ${fmtCanIdHex(r.groupTxId || r.wireTxId)}`
+          : fmtCanIdHex(r.txId);
+        const rxText = fmtCanIdHex(r.rxId);
+        const liveTxt = !r.live
+          ? `<span class="id-dim">${a.connected ? tl("未读到", "N/A") : tl("离线", "Off")}</span>`
+          : `${escHtml(r.live.bus)} ${fmtCanIdHex(r.live.txId)}/${fmtCanIdHex(r.live.rxId)}${Number.isInteger(r.live.echoId) ? ` <span class="id-dim">(回:${fmtCanIdHex(r.live.echoId & 0x0f)})</span>` : ""}`;
+        const stBadge = r.status === "error"
+          ? `<span class="pill pill-err" title="${escHtml((r.reasons || []).join("\n"))}">${tl("冲突/异常", "Conflict")}</span>`
+          : r.status === "warn"
+            ? `<span class="pill pill-warn" title="${escHtml((r.reasons || []).join("\n"))}">${tl("告警", "Warn")}</span>`
+            : `<span class="pill pill-ok">${tl("正常", "OK")}</span>`;
+        const boardTag = scope === "CAN2" ? ` <span class="id-dim">[${escHtml(r.board || "")}]</span>` : "";
+        return `
+          <tr class="${rowCls}">
+            <td><strong>${escHtml(r.label)}</strong>${boardTag}</td>
+            <td class="id-mono">${escHtml(r.motorType || r.kind || "--")}</td>
+            <td class="id-mono">${escHtml(r.bus || "--")}</td>
+            <td class="id-mono">${escHtml(txText)}</td>
+            <td class="id-mono">${escHtml(rxText)}</td>
+            <td class="id-dim">${escHtml(r.sourceFile ? r.sourceFile.split("/").pop() : "SRAM")}</td>
+            <td class="id-mono">${liveTxt}</td>
+            <td>${stBadge}</td>
+          </tr>
+        `;
+      }).join("");
+      wrap.innerHTML = `
+        <table class="id-audit-table">
+          <thead>
+            <tr>
+              <th>${tl("模块", "Module")}</th>
+              <th>${tl("类型", "Type")}</th>
+              <th>${tl("总线", "Bus")}</th>
+              <th>${tl("TX / 指令ID", "TX / Cmd ID")}</th>
+              <th>${tl("RX / 反馈ID", "RX / Fb ID")}</th>
+              <th>${tl("来源", "Source")}</th>
+              <th>${tl("实板/回显", "MCU / Echo")}</th>
+              <th>${tl("状态", "Status")}</th>
+            </tr>
+          </thead>
+          <tbody>${trs}</tbody>
+        </table>
+      `;
+    }
+  }
+
+  // RTT log console
+  const allLines = rtt?.lines || [];
+  const filtered = state.rttWarnOnly ? allLines.filter((l) => l.level === "error" || l.level === "warn") : allLines;
+  if (lineCnt) {
+    lineCnt.textContent = tl(`${filtered.length} / ${rtt?.totalLines || 0} 行${rtt?.totalBytes ? ` · ${rtt.totalBytes} B` : ""}`, `${filtered.length} / ${rtt?.totalLines || 0} lines`);
+  }
+  if (toggleBtn) {
+    toggleBtn.textContent = state.rttLogOpen ? tl("收起 RTT 实时日志 ▲", "Hide RTT Logs ▲") : tl("展开 RTT 实时日志 ▼", "Show RTT Logs ▼");
+  }
+  if (pre) {
+    pre.classList.toggle("hidden", !state.rttLogOpen);
+    if (state.rttLogOpen) {
+      if (!filtered.length) {
+        pre.textContent = a.connected
+          ? tl("RTT 通道监听中，暂无日志输出...", "RTT active, waiting for logs...")
+          : tl("连接 SWD 后自动读取 SEGGER RTT 启动与运行期日志。", "Connect SWD to stream SEGGER RTT boot & runtime logs.");
+      } else {
+        pre.innerHTML = filtered.map((l) => {
+          const ts = new Date(l.ts).toTimeString().slice(0, 8);
+          const cls = l.level === "error" ? "rtt-ln-err" : l.level === "warn" ? "rtt-ln-warn" : "rtt-ln-info";
+          const rep = l.repeat > 1 ? ` (×${l.repeat})` : "";
+          return `<span class="${cls}">[${ts}] ${escHtml(l.text)}${rep}</span>`;
+        }).join("\n");
+        pre.scrollTop = pre.scrollHeight;
+      }
+    }
+  }
+}
+
+$("idAuditScopeSwitch")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-id-scope]");
+  if (!btn) return;
+  state.idAuditScope = btn.dataset.idScope;
+  renderIdAuditPanel(state.idAudit);
+});
+
+$("btnToggleRttLog")?.addEventListener("click", () => {
+  state.rttLogOpen = !state.rttLogOpen;
+  renderIdAuditPanel(state.idAudit);
+});
+
+$("chkRttWarnOnly")?.addEventListener("change", (e) => {
+  state.rttWarnOnly = Boolean(e.target.checked);
+  renderIdAuditPanel(state.idAudit);
+});
+
+$("btnIdAuditScan")?.addEventListener("click", () => withBusy(
+  $("btnIdAuditScan"),
+  tl("⏳ 核验中...", "⏳ Scanning..."),
+  tl("CAN ID 与 RTT 冲突核验", "CAN ID & RTT Conflict Audit"),
+  async () => {
+    const res = await rpc("canId.audit");
+    handleIdAuditUpdate(res, { notify: false });
+    if (res.errorCount > 0) {
+      const first = (res.conflicts || []).find((c) => c.severity === "error");
+      showToast(tl(`发现 ${res.errorCount} 项 ID 冲突`, `${res.errorCount} ID Conflict(s)`), first?.message || "", "err", 7000);
+      showBanner(first?.message || "", "error");
+    } else if (res.warnCount > 0) {
+      showToast(tl(`发现 ${res.warnCount} 项告警`, `${res.warnCount} ID Warning(s)`), (res.conflicts || [])[0]?.message || "", "warn", 5000);
+    } else {
+      showToast(tl("ID 核验通过", "CAN ID Audit Passed"), tl("全部电机、IMU 与总线 ID 均无冲突", "All motors, IMU & bus IDs clean"), "ok", 3200);
+    }
+  }
+));
+
+$("btnRttClear")?.addEventListener("click", async () => {
+  try {
+    const res = await rpc("rtt.clear");
+    handleIdAuditUpdate(res, { notify: false });
+    showToast(tl("已清空 RTT 日志缓存", "RTT Log Cleared"), "", "ok", 1800);
+  } catch (e) { toastError(e); }
+});
+
+$("youthIdAuditStrip")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-youth-id-act='scan']");
+  if (btn) $("btnIdAuditScan")?.click();
+});
+
 function renderStandbyGauges(board) {
   updateOrRenderDashboardGauges(board, null);
 }
@@ -1953,7 +2293,11 @@ function renderStandbyGauges(board) {
         typeTagHtml = `<span class="motor-type-tag is-set">${escHtml(axisTypeInfo.type)}</span>`;
       }
     }
-    const cardExtraCls = axisTypeInfo?.empty && !b.cardCls ? "is-empty-type" : b.cardCls;
+    const idAl = getModuleIdAlert(m.key);
+    const idFlagHtml = renderIdConflictFlagHtml(m.key);
+    const cardExtraCls = idAl?.severity === "error"
+      ? "is-fault"
+      : (axisTypeInfo?.empty && !b.cardCls ? "is-empty-type" : (idAl?.severity === "warn" && !b.cardCls ? "is-warn" : b.cardCls));
     const isHip = m.legName !== undefined;
     const rows = isHip ? [
       [tl("髋角 q / q*", "Hip q / q*"), `${fmtVal(m.qDeg, 1, "°")} / ${fmtVal(m.qStarDeg, 1, "°")}`],
@@ -1975,7 +2319,7 @@ function renderStandbyGauges(board) {
         <div class="motor-card-top">
           <div>
             <div class="motor-name${axisTypeInfo?.empty ? " is-empty" : ""}">${escHtml(displayLabel)}</div>
-            <div class="motor-meta-line">${escHtml(busLine)}${typeTagHtml}</div>
+            <div class="motor-meta-line">${escHtml(busLine)}${typeTagHtml}${idFlagHtml}</div>
           </div>
           <span class="pill ${b.cls}">${b.text}</span>
         </div>
@@ -1997,12 +2341,15 @@ function renderStandbyGauges(board) {
       [tl("编码器 ecd", "Encoder"), `${fmtVal(m.ecd, 0)} (${fmtVal(m.singleDeg, 1, "°")})`],
       [tl("温度 / 守护", "Temp / Dmn"), `<span class="${tempCls(m.tempC)}">${fmtVal(m.tempC, 0, "°C")}</span> · ${m.daemonTemp !== undefined ? `${m.daemonTemp}/${m.daemonReload ?? "--"}` : "--"}`],
     ];
+    const idAlDji = getModuleIdAlert(m.key);
+    const djiCardCls = idAlDji?.severity === "error" ? "is-fault" : (idAlDji?.severity === "warn" && !b.cardCls ? "is-warn" : b.cardCls);
+    const djiIdFlag = renderIdConflictFlagHtml(m.key);
     return `
-      <div class="motor-card ${b.cardCls}">
+      <div class="motor-card ${djiCardCls}">
         <div class="motor-card-top">
           <div>
             <div class="motor-name">${m.label}</div>
-            <div class="motor-meta-line">${busLine}</div>
+            <div class="motor-meta-line">${busLine}${djiIdFlag}</div>
           </div>
           <span class="pill ${b.cls}">${b.text}</span>
         </div>
@@ -2060,12 +2407,15 @@ function renderStandbyGauges(board) {
       [tl("帧率 欧拉 / 角速度", "Rate Euler / Gyro"), rateVal],
       [tl("帧计数 / 最近接收", "Seq / Last Rx"), `${seqVal} · ${rxVal}`],
     ];
+    const imuIdAl = getModuleIdAlert("dmImu");
+    const imuCardCls = imuIdAl?.severity === "error" ? "is-fault" : (imuIdAl?.severity === "warn" && !b.cardCls ? "is-warn" : b.cardCls);
+    const imuIdFlag = renderIdConflictFlagHtml("dmImu");
     return `
-      <div class="motor-card ${b.cardCls}">
+      <div class="motor-card ${imuCardCls}">
         <div class="motor-card-top">
           <div>
             <div class="motor-name">${tl("外置陀螺仪 (DM-IMU-L1)", "External IMU (DM-IMU-L1)")}</div>
-            <div class="motor-meta-line">${escHtml(busLine)}</div>
+            <div class="motor-meta-line">${escHtml(busLine)}${imuIdFlag}</div>
           </div>
           <span class="pill ${b.cls}">${b.text}</span>
         </div>
@@ -2221,6 +2571,10 @@ function renderYouthDmCard(m, connected) {
   const name = isGm ? formatGimbalMotorLabel(m.key, m) : m.label;
   const maxTemp = Math.max(Number(m.tRotor) || 0, Number(m.tMos) || 0);
   let cardCls = axisTypeInfo?.empty && !b.cardCls ? "is-empty-type" : b.cardCls;
+  const yIdAl = getModuleIdAlert(m.key);
+  if (yIdAl?.severity === "error") cardCls = "is-fault";
+  else if (yIdAl?.severity === "warn" && !cardCls) cardCls = "is-warn";
+  const yIdFlag = renderIdConflictFlagHtml(m.key);
   let badgeCls = b.cls;
   let badgeText = b.text;
   if (connected && m.ready && m.online && !cardCls) {
@@ -2267,7 +2621,7 @@ function renderYouthDmCard(m, connected) {
           ${youthTempBarHtml(connected && m.ready ? maxTemp : NaN)}
         </div>
       </div>
-      <div class="youth-motor-foot"><span>${escHtml(busLine)}</span><span>${escHtml(dmnLine)}</span></div>
+      <div class="youth-motor-foot"><span>${escHtml(busLine)}${yIdFlag}</span><span>${escHtml(dmnLine)}</span></div>
     </div>
   `;
 }
@@ -2276,6 +2630,10 @@ function renderYouthDjiCard(m, connected) {
   const b = djiCardBadge(m, connected);
   const tVal = Number(m.tempC);
   let cardCls = b.cardCls;
+  const ydIdAl = getModuleIdAlert(m.key);
+  if (ydIdAl?.severity === "error") cardCls = "is-fault";
+  else if (ydIdAl?.severity === "warn" && !cardCls) cardCls = "is-warn";
+  const ydIdFlag = renderIdConflictFlagHtml(m.key);
   let badgeCls = b.cls;
   let badgeText = b.text;
   if (connected && m.ready && m.online && !cardCls && Number.isFinite(tVal)) {
@@ -2317,7 +2675,7 @@ function renderYouthDjiCard(m, connected) {
           ${youthTempBarHtml(hasTemp ? m.tempC : null)}
         </div>
       </div>
-      <div class="youth-motor-foot"><span>${escHtml(busLine)}</span><span>${escHtml(dmnLine)}</span></div>
+      <div class="youth-motor-foot"><span>${escHtml(busLine)}${ydIdFlag}</span><span>${escHtml(dmnLine)}</span></div>
     </div>
   `;
 }
@@ -2436,6 +2794,7 @@ function renderYouthDashboard() {
     commGrid._lastRenderAt = nowTs;
     commGrid.innerHTML = nextCommHtml;
   }
+  renderYouthIdStrip(state.idAudit);
 
   // Motor Groups
   const motors = (connected && telem?.motors) ? telem.motors : makeStandbyMotors(board);
@@ -4423,6 +4782,7 @@ function startEvents() {
     try { renderStatus(await rpc("status.get")); } catch {}
   });
   es.addEventListener("status", (ev) => renderStatus(JSON.parse(ev.data)));
+  es.addEventListener("id_audit", (ev) => handleIdAuditUpdate(JSON.parse(ev.data), { notify: true }));
   es.addEventListener("telemetry", (ev) => renderTelemetry(JSON.parse(ev.data)));
   es.addEventListener("log", (ev) => {
     const d = JSON.parse(ev.data);

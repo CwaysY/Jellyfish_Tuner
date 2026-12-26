@@ -1,6 +1,6 @@
 {
-  "schema": 10,
-  "elfPath": "D:\\Common_Project\\suspension_infantry\\build\\Debug\\basic_framework.elf",
+  "schema": 12,
+  "elfPath": "D:/Jellyfish_Tuner/data/firmware/chassis/basic_framework.elf",
   "size": 2722588,
   "mtimeMs": 1798212821913.618,
   "sha256": "7df88b83302cd0d9c12db876f7f5b43ba726f29092951ae384372d2d13052fa1",
@@ -46,6 +46,14 @@
       "hex": "0x20005bd4",
       "type": "blob",
       "cType": "CAN_HandleTypeDef *",
+      "writable": true
+    },
+    "_SEGGER_RTT": {
+      "addr": 536894176,
+      "size": 168,
+      "hex": "0x20005ae0",
+      "type": "blob",
+      "cType": "SEGGER_RTT_CB *",
       "writable": true
     },
     "g_chassis_calib_cmd": {
@@ -1023,6 +1031,30 @@
       "type": "u32",
       "cType": "volatile uint32_t *",
       "writable": true
+    },
+    "chassis_can_comm": {
+      "addr": 536904932,
+      "size": 4,
+      "hex": "0x200084e4",
+      "type": "u32",
+      "cType": "CANCommInstance **",
+      "writable": true
+    },
+    "s_pm": {
+      "addr": 536904272,
+      "size": 4,
+      "hex": "0x20008250",
+      "type": "u32",
+      "cType": "PowerMeterCANInstance **",
+      "writable": true
+    },
+    "can_instance": {
+      "addr": 536905548,
+      "size": 64,
+      "hex": "0x2000874c",
+      "type": "blob",
+      "cType": "CANInstance *[16]",
+      "writable": true
     }
   },
   "offsets": {
@@ -1071,6 +1103,7 @@
     "CAN_HANDLE": 0,
     "CAN_TX_ID": 28,
     "CAN_RX_ID": 52,
+    "CAN_OWNER": 61,
     "INS_ROLL": 120,
     "INS_PITCH": 124,
     "INS_YAW": 128
