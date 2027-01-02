@@ -44,6 +44,9 @@ const state = {
   rttLogOpen: false,
   rttWarnOnly: false,
   lastIdConflictToastKey: "",
+  releaseUpdate: null,
+  pendingUpdateModal: false,
+  releaseUpdateBusy: false,
   prevGimbalMotorsSig: null,
   canvasMonoFont: '"Cascadia Mono", "Consolas", "Noto Sans SC", "Microsoft YaHei", monospace',
   fontSizePx: 17,
@@ -4148,10 +4151,27 @@ function renderHostVersionDisplay() {
   if (!side) return;
   const version = state.status?.appVersion ? `v${state.status.appVersion}` : "";
   if (!version) return;
+  const rel = state.releaseUpdate;
+  if (rel && rel.ok) {
+    if (rel.hasUpdate) {
+      side.textContent = `${version} · ${tl(`新版 ${rel.latestTag}`, `New ${rel.latestTag}`)}`;
+      side.style.color = "#fcd34d";
+      side.title = tl("点击查看推荐更新方式", "Click to view recommended update options");
+      return;
+    }
+    const u = gitState.lastHostUpdate;
+    if (!u || !u.behind) {
+      side.textContent = `${version} · ${tl("最新", "Latest")}`;
+      side.style.color = "#86efac";
+      side.title = tl("点击重新检查更新", "Click to check for updates");
+      return;
+    }
+  }
   const u = gitState.lastHostUpdate;
   if (!u) {
     side.textContent = version;
     side.style.color = "";
+    side.title = tl("点击检查最新版本", "Click to check for updates");
     return;
   }
   if (!u.remoteExists) {
@@ -4818,6 +4838,9 @@ function startEvents() {
     $("btnOpenCom").disabled = s.open;
     $("btnCloseCom").disabled = !s.open;
   });
+  es.addEventListener("release_update_progress", (ev) => {
+    renderReleaseUpdateProgress(JSON.parse(ev.data));
+  });
 }
 
 // ==================== Settings Modal (Language / Font Size / Font Family) ====================
@@ -5432,6 +5455,221 @@ $("btnSaveStartupWizard")?.addEventListener("click", async () => {
   } else {
     showToast(tl("启动配置已保存", "Startup Saved"), mode === "youth" ? tl("已设为默认启动「青春版」", "Default launch: Lite Mode") : tl("已设为默认启动「完整版」", "Default launch: Full Mode"), "ok", 2600);
   }
+  if (state.pendingUpdateModal && state.releaseUpdate?.hasUpdate) {
+    state.pendingUpdateModal = false;
+    openAppUpdateModal(state.releaseUpdate);
+  }
+});
+
+// ==================== Zero-Login Release Update Checker & Global Modal ====================
+function renderReleaseUpdateProgress(p) {
+  const wrap = $("updProgressWrap");
+  const txt = $("updProgressText");
+  const pct = $("updProgressPct");
+  const bar = $("updProgressBar");
+  if (!wrap || !p) return;
+  wrap.classList.remove("hidden");
+  const percent = Math.max(0, Math.min(100, Number(p.percent) || 0));
+  if (bar) bar.style.width = `${percent}%`;
+  if (pct) pct.textContent = `${percent}%`;
+  if (txt) {
+    if (p.phase === "connecting") {
+      txt.textContent = tl(`正在连接线路 ${p.route}...`, `Connecting ${p.route}...`);
+    } else if (p.phase === "applying") {
+      txt.textContent = tl("校验通过，正在自动覆盖并重启上位机...", "Verified! Applying update & restarting...");
+    } else {
+      const recMB = ((Number(p.received) || 0) / (1024 * 1024)).toFixed(1);
+      const totMB = p.total > 0 ? ` / ${(p.total / (1024 * 1024)).toFixed(1)} MB` : " MB";
+      const spd = p.speedMBs > 0 ? ` · ${p.speedMBs.toFixed(2)} MB/s` : "";
+      txt.textContent = tl(`通过 ${p.route} 下载中: ${recMB}${totMB}${spd}`, `Downloading via ${p.route}: ${recMB}${totMB}${spd}`);
+    }
+  }
+}
+
+function openAppUpdateModal(rel) {
+  const modal = $("appUpdateModal");
+  if (!modal || !rel) return;
+  state.releaseUpdate = rel;
+  if ($("updModalTitle")) $("updModalTitle").textContent = tl("发现上位机新版本", "Update Available");
+  if ($("updVersionPill")) $("updVersionPill").textContent = `v${rel.currentVersion} → ${rel.latestTag}`;
+  if ($("updSourcePill")) $("updSourcePill").textContent = rel.source || "release";
+  if ($("updPromptDesc")) {
+    $("updPromptDesc").textContent = tl(
+      `检测到 GitHub Releases 已发布 ${rel.latestTag}（当前 v${rel.currentVersion}），是否立即更新？以下方式均无需登录 GitHub：`,
+      `Release ${rel.latestTag} is available (current v${rel.currentVersion}). Update now using a recommended option (no GitHub login required):`
+    );
+  }
+  const chBox = $("updChangelogBox");
+  if (chBox) {
+    if (rel.notes && rel.notes.trim()) {
+      chBox.textContent = rel.notes.trim().slice(0, 700);
+      chBox.classList.remove("hidden");
+    } else {
+      chBox.classList.add("hidden");
+    }
+  }
+  const canGitPull = Boolean(rel.isGitRepo && gitState.auth?.loggedIn);
+  if ($("updOpt1Title")) $("updOpt1Title").textContent = tl("推荐 · 免梯子镜像一键自动更新", "Recommended · Fast Mirror Auto-Update");
+  if ($("updOpt1Tag")) $("updOpt1Tag").textContent = tl("推荐 · 免梯子", "Recommended");
+  if ($("updOpt1Desc")) {
+    $("updOpt1Desc").textContent = tl(
+      "自动通过 gh-proxy.com / ghproxy.net 加速通道（失败自动回退直连）下载最新包，保留配置与登录态，自动覆盖重启。",
+      "Downloads via gh-proxy.com / ghproxy.net (fallback to direct), keeps your config & login, then auto-restarts."
+    );
+  }
+  if ($("btnUpdMirrorZip")) $("btnUpdMirrorZip").textContent = tl("一键更新并重启", "Update & Restart");
+  if ($("updOpt2Title")) {
+    $("updOpt2Title").textContent = canGitPull
+      ? tl("Git 源码模式增量拉取（仅下载改动文件）", "Git Fast Incremental Pull")
+      : tl("GitHub 官方直连下载更新", "Direct GitHub Download Update");
+  }
+  if ($("updOpt2Tag")) $("updOpt2Tag").textContent = canGitPull ? tl("KB级秒更", "Delta") : tl("备选·有梯子", "Direct");
+  if ($("updOpt2Desc")) {
+    $("updOpt2Desc").textContent = canGitPull
+      ? tl("当前是 Git 仓库且已登录 GitHub，拉取 Host_Win 分支增量更新速度最快，并自动重启。", "Current directory is a Git repo with login; pulls only changed files on Host_Win and restarts.")
+      : tl("适合网络直连 GitHub 畅通或开启代理的用户，下载后自动保留配置覆盖重启。", "Best if GitHub direct access is fast on your network; keeps config and restarts automatically.");
+  }
+  if ($("btnUpdDirectOrGit")) $("btnUpdDirectOrGit").textContent = canGitPull ? tl("Git 增量更新", "Git Pull") : tl("直连更新", "Direct Update");
+  if ($("btnUpdSetupMirror")) $("btnUpdSetupMirror").textContent = tl("下载 Setup.exe", "Download Setup.exe");
+  if ($("btnUpdOpenPage")) $("btnUpdOpenPage").textContent = tl("打开发布页 ↗", "Releases Page ↗");
+  if ($("btnUpdSkip")) $("btnUpdSkip").textContent = tl(`跳过 ${rel.latestTag}`, `Skip ${rel.latestTag}`);
+  if ($("btnUpdLater")) $("btnUpdLater").textContent = tl("稍后提醒", "Remind Later");
+  $("updProgressWrap")?.classList.add("hidden");
+  modal.classList.remove("hidden");
+}
+
+function closeAppUpdateModal() {
+  if (state.releaseUpdateBusy) return;
+  $("appUpdateModal")?.classList.add("hidden");
+}
+
+async function checkReleaseUpdateOnStartup({ showModalIfNew = true, manual = false } = {}) {
+  try {
+    const rel = await rpc("release.checkUpdate");
+    state.releaseUpdate = rel;
+    renderHostVersionDisplay();
+    if (!rel || !rel.ok) {
+      if (manual) showToast(tl("检查更新失败", "Update Check Failed"), rel?.error || "", "warn", 4500);
+      return rel;
+    }
+    if (rel.hasUpdate) {
+      const skipped = state.status?.config?.skippedReleaseTag || "";
+      const wizOpen = $("startupWizardModal") && !$("startupWizardModal").classList.contains("hidden");
+      if (showModalIfNew && (manual || skipped !== rel.latestTag)) {
+        if (wizOpen) {
+          state.pendingUpdateModal = true;
+        } else {
+          openAppUpdateModal(rel);
+        }
+      }
+      if (showModalIfNew && skipped !== rel.latestTag && !wizOpen) {
+        showToast(
+          tl(`发现新版本 ${rel.latestTag}`, `Update ${rel.latestTag} Available`),
+          tl("点击左侧版本号或弹窗选择免梯子推荐更新方式", "Click sidebar version or prompt for recommended update"),
+          "warn",
+          5500
+        );
+      }
+    } else if (manual) {
+      showToast(tl("当前已是最新版本", "Up to Date"), `v${rel.currentVersion} (${rel.source})`, "ok", 2800);
+    }
+    return rel;
+  } catch (e) {
+    if (manual) toastError(e);
+    return null;
+  }
+}
+
+async function triggerReleaseZipUpdate(mode) {
+  const rel = state.releaseUpdate;
+  if (!rel?.latestTag || state.releaseUpdateBusy) return;
+  state.releaseUpdateBusy = true;
+  const setBtns = (dis) => {
+    ["btnUpdMirrorZip", "btnUpdDirectOrGit", "btnUpdLater", "btnUpdSkip", "btnUpdClose"].forEach((id) => {
+      if ($(id)) $(id).disabled = dis;
+    });
+  };
+  setBtns(true);
+  renderReleaseUpdateProgress({ phase: "connecting", route: mode === "direct" ? "github-direct" : "gh-proxy.com", percent: 2 });
+  try {
+    const res = await rpc("release.downloadAndApply", {
+      tag: rel.latestTag,
+      zipName: rel.zipName || "",
+      mode,
+    });
+    renderReleaseUpdateProgress({ phase: "applying", route: res.route, received: res.bytes, total: res.bytes, percent: 100 });
+    showToast(tl("下载完成，正在自动重启更新", "Update Ready — Restarting"), `${rel.latestTag} (${res.route})`, "ok", 4500);
+  } catch (e) {
+    state.releaseUpdateBusy = false;
+    setBtns(false);
+    $("updProgressWrap")?.classList.add("hidden");
+    toastError(e);
+  }
+}
+
+$("btnUpdClose")?.addEventListener("click", closeAppUpdateModal);
+$("btnUpdLater")?.addEventListener("click", () => {
+  closeAppUpdateModal();
+  if (state.releaseUpdate?.hasUpdate) {
+    showBanner(
+      tl(`发现上位机新版本 ${state.releaseUpdate.latestTag}（当前 v${state.releaseUpdate.currentVersion}），点击左侧版本号选择推荐更新方式。`, `Update ${state.releaseUpdate.latestTag} available (current v${state.releaseUpdate.currentVersion}). Click version in sidebar to update.`),
+      "warn"
+    );
+  }
+});
+$("btnUpdSkip")?.addEventListener("click", async () => {
+  const tag = state.releaseUpdate?.latestTag || "";
+  if (tag) {
+    try {
+      const st = await rpc("config.savePreferences", { skippedReleaseTag: tag });
+      if (st) state.status = st;
+      showToast(tl(`已跳过 ${tag}`, `Skipped ${tag}`), tl("后续有更高版本时仍会自动提醒", "You will still be notified for newer versions"), "info", 2800);
+    } catch (e) { toastError(e); }
+  }
+  closeAppUpdateModal();
+});
+$("btnUpdMirrorZip")?.addEventListener("click", () => triggerReleaseZipUpdate("mirror"));
+$("btnUpdDirectOrGit")?.addEventListener("click", async () => {
+  const rel = state.releaseUpdate;
+  if (rel?.isGitRepo && gitState.auth?.loggedIn) {
+    try {
+      state.releaseUpdateBusy = true;
+      renderReleaseUpdateProgress({ phase: "applying", route: "git-pull", percent: 75 });
+      const res = await rpc("host.pullAndRestart", { autoStash: true });
+      if (!res.updated) {
+        state.releaseUpdateBusy = false;
+        $("updProgressWrap")?.classList.add("hidden");
+        showToast(tl("本地源码已是最新", "Already Up to Date"), res.message || "", "ok", 2800);
+        return;
+      }
+      renderReleaseUpdateProgress({ phase: "applying", route: "git-pull", percent: 100 });
+      showToast(tl("Git 增量更新完成，正在重启", "Git Update Ready — Restarting"), `${res.prevHead} → ${res.afterHead}`, "ok", 4000);
+    } catch (e) {
+      state.releaseUpdateBusy = false;
+      $("updProgressWrap")?.classList.add("hidden");
+      toastError(e);
+    }
+    return;
+  }
+  return triggerReleaseZipUpdate("direct");
+});
+$("btnUpdSetupMirror")?.addEventListener("click", async () => {
+  const u = state.releaseUpdate?.routes?.setupMirror || state.releaseUpdate?.routes?.setupDirect;
+  if (!u) return;
+  try { await rpc("release.openUrl", { url: u }); } catch (e) { toastError(e); }
+});
+$("btnUpdOpenPage")?.addEventListener("click", async () => {
+  const u = state.releaseUpdate?.releaseUrl || state.releaseUpdate?.releasesPageUrl || "https://github.com/CwaysY/Jellyfish_Tuner/releases/latest";
+  try { await rpc("release.openUrl", { url: u }); } catch (e) { toastError(e); }
+});
+$("sideHostUpdate")?.addEventListener("click", async (e) => {
+  e.stopPropagation();
+  if (state.releaseUpdate?.hasUpdate) {
+    openAppUpdateModal(state.releaseUpdate);
+    return;
+  }
+  showToast(tl("检查更新中...", "Checking Updates..."), tl("正在通过免梯子通道探测最新版本", "Probing latest release..."), "info", 2000);
+  await checkReleaseUpdateOnStartup({ showModalIfNew: true, manual: true });
 });
 let brandJellyWiggleTimer = 0;
 $("brandJellyLogo")?.addEventListener("dblclick", () => {
@@ -5565,6 +5803,8 @@ $("btnResetSettings")?.addEventListener("click", () => {
       rpc("config.savePreferences", { openGitHubOnStart: false }).catch(() => {});
     }
     refreshToolchainStatus().catch(() => {});
+    // Always check latest GitHub Release on first entry, regardless of GitHub login status
+    checkReleaseUpdateOnStartup({ showModalIfNew: true }).catch(() => {});
     await refreshBackups();
     await refreshComList();
     await refreshGitAuth().catch(() => {});

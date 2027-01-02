@@ -32,6 +32,7 @@ async function main() {
     "backend/toolchain_manager.js",
     "backend/rtt_reader.js",
     "backend/can_id_audit.js",
+    "backend/release_updater.js",
     "backend/server.js",
     "frontend/i18n.js",
     "frontend/app.js",
@@ -1548,6 +1549,29 @@ async function main() {
   assert(srvSrc.includes('case "canId.audit":') && srvSrc.includes('case "rtt.clear":'), "server.js missing canId.audit / rtt.clear RPCs");
   assert(appV12.includes("renderIdAuditPanel") && appV12.includes("renderYouthIdStrip") && appV12.includes('addEventListener("id_audit"'), "app.js missing ID audit / RTT handlers");
   console.log(`  OK CAN ID audit & RTT conflict detection (gimbal=${realScan.boards.GIMBAL.length}, chassis=${realScan.boards.CHASSIS.length}, realErr=0, synthetic+wrap+crash OK)`);
+
+  console.log("=== 14. Zero-Login Auto-Update Checker, Mirrors & Global Modal ===");
+  const ru = require("./backend/release_updater");
+  assert.strictEqual(ru.compareSemver("v0.8.1", "0.8.0"), 1);
+  assert.strictEqual(ru.compareSemver("0.10.0", "0.9.9"), 1);
+  assert.strictEqual(ru.compareSemver("v0.8.0", "0.8.0"), 0);
+  assert.strictEqual(ru.compareSemver("0.7.5", "0.8.0"), -1);
+  assert.strictEqual(ru.extractTagFromLocation("https://github.com/CwaysY/Jellyfish_Tuner/releases/tag/v0.8.0"), "v0.8.0");
+  assert.strictEqual(ru.extractTagFromLocation("/https://github.com/CwaysY/Jellyfish_Tuner/releases/tag/v0.8.1"), "v0.8.1");
+  const expSample = ru.parseExpandedAssetsHtml('<a href="/CwaysY/Jellyfish_Tuner/releases/download/v0.8.0/JellyfishTuner-Setup.exe">Setup</a><a href="/CwaysY/Jellyfish_Tuner/releases/download/v0.8.0/JellyfishTuner-v0.8.0-win64.zip">Zip</a>', "CwaysY/Jellyfish_Tuner");
+  assert.strictEqual(expSample.zipName, "JellyfishTuner-v0.8.0-win64.zip");
+  assert.strictEqual(expSample.setupName, "JellyfishTuner-Setup.exe");
+  const rt = ru.buildDownloadRoutes("CwaysY/Jellyfish_Tuner", "v0.8.0", expSample.zipName, expSample.setupName);
+  assert(rt.zipMirrors.length >= 2 && rt.zipMirrors[0].url.includes("gh-proxy.com") && rt.zipMirrors[1].url.includes("ghproxy.net"));
+  assert.strictEqual(ru.isAllowedExternalReleaseUrl("https://gh-proxy.com/https://github.com/CwaysY/Jellyfish_Tuner/releases/download/v0.8.0/JellyfishTuner-Setup.exe"), true);
+  assert.strictEqual(ru.isAllowedExternalReleaseUrl("https://evil.example.com/a.exe"), false);
+  assert.strictEqual(ru.isAllowedExternalReleaseUrl("http://github.com/a"), false);
+  assert.strictEqual(ru.isValidZipFile(path.join(ROOT, "VERSION")), false);
+  assert(fs.existsSync(path.join(ROOT, "scripts/apply_zip_update.ps1")), "scripts/apply_zip_update.ps1 must exist");
+  assert(srvSrc.includes('case "release.checkUpdate":') && srvSrc.includes('case "release.downloadAndApply":') && srvSrc.includes('case "release.openUrl":'), "server.js missing release updater RPCs");
+  assert(idxV12.includes('id="appUpdateModal"') && idxV12.includes('id="btnUpdMirrorZip"') && idxV12.includes('id="btnUpdDirectOrGit"') && idxV12.includes('id="btnUpdSkip"'), "index.html missing global update modal controls");
+  assert(appV12.includes("checkReleaseUpdateOnStartup({ showModalIfNew: true })") && appV12.includes("openAppUpdateModal"), "app.js must auto-check latest release on startup regardless of GitHub login");
+  console.log("  OK zero-login release updater, semver, mirror routes, URL guardrails & global modal wiring");
 
   console.log("\nALL OFFLINE VERIFICATION CHECKS PASSED!");
 }

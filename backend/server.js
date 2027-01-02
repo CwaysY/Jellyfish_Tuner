@@ -11,6 +11,7 @@ const configMgr = require("./config_manager");
 const dmImuProto = require("./dm_imu_protocol");
 const { GitHubGitManager } = require("./github_manager");
 const toolchainMgr = require("./toolchain_manager");
+const releaseUpdater = require("./release_updater");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const CONFIG_PATH = path.join(ROOT_DIR, "data", "config.json");
@@ -337,6 +338,9 @@ function createServer({ engine, onShutdownRequest = null }) {
         if (typeof params.openGitHubOnStart === "boolean") {
           allowed.openGitHubOnStart = params.openGitHubOnStart;
         }
+        if (typeof params.skippedReleaseTag === "string") {
+          allowed.skippedReleaseTag = params.skippedReleaseTag.trim().slice(0, 64);
+        }
         if (Object.keys(allowed).length > 0) {
           engine.saveConfig(allowed);
           broadcast("status", engine.getStatus());
@@ -610,6 +614,31 @@ function createServer({ engine, onShutdownRequest = null }) {
         return gitMgr.checkBranchUpdate(params);
       case "host.checkUpdate":
         return gitMgr.checkHostUpdate();
+      case "release.checkUpdate": {
+        let curVer = "0.0.0";
+        try { curVer = fs.readFileSync(path.join(ROOT_DIR, "VERSION"), "utf8").trim(); } catch {}
+        return releaseUpdater.checkLatestRelease({
+          currentVersion: curVer,
+          rootDir: ROOT_DIR,
+        });
+      }
+      case "release.downloadAndApply":
+        return releaseUpdater.downloadAndApplyReleaseUpdate({
+          rootDir: ROOT_DIR,
+          tag: params.tag,
+          zipName: params.zipName || "",
+          mode: params.mode === "direct" ? "direct" : "mirror",
+          onProgress: (p) => broadcast("release_update_progress", p),
+          onWillRestart: () => {
+            if (onShutdownRequest) setTimeout(() => onShutdownRequest(), 320);
+          },
+        });
+      case "release.openUrl": {
+        const u = String(params.url || "").trim();
+        if (!releaseUpdater.isAllowedExternalReleaseUrl(u)) throw new Error("仅允许打开 GitHub 或内置镜像的 HTTPS 发布链接");
+        spawn("rundll32.exe", ["url.dll,FileProtocolHandler", u], { detached: true, stdio: "ignore" }).unref();
+        return { ok: true };
+      }
       case "host.pullAndRestart":
         return gitMgr.pullHostUpdateAndPrepareRestart({
           autoStash: Boolean(params.autoStash),

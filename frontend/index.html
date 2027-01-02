@@ -1142,6 +1142,80 @@
     </div>
   </div>
 
+  <!-- Global App Update Modal (Zero-Login Release Check & Recommended Fast Options) -->
+  <div id="appUpdateModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="updModalTitle">
+    <div class="chamfer-card upd-modal-box">
+      <div class="card-head">
+        <div class="btn-row" style="flex-wrap:wrap">
+          <span class="card-title" id="updModalTitle">发现上位机新版本</span>
+          <span id="updVersionPill" class="pill pill-warn">-- → --</span>
+          <span id="updSourcePill" class="pill pill-dim">--</span>
+        </div>
+        <button id="btnUpdClose" type="button" class="btn btn-sm btn-ghost">关闭</button>
+      </div>
+
+      <div id="updPromptDesc" class="card-desc">检测到 GitHub Releases 已发布新版本，是否现在更新？请选择下方推荐的更新方式（无需登录 GitHub）：</div>
+
+      <div id="updChangelogBox" class="upd-changelog hidden"></div>
+
+      <div class="upd-options-stack">
+        <div class="upd-option-card is-recommended">
+          <div class="upd-option-head">
+            <div>
+              <div class="upd-option-title">
+                <span id="updOpt1Title">推荐 · 免梯子镜像一键自动更新</span>
+                <span class="pill pill-ok" id="updOpt1Tag">推荐 · 免梯子</span>
+              </div>
+              <div class="upd-option-desc" id="updOpt1Desc">自动通过 gh-proxy.com / ghproxy.net 加速通道下载最新运行包，保留配置与登录态，自动覆盖并重启。</div>
+            </div>
+            <button id="btnUpdMirrorZip" type="button" class="btn btn-gold">一键更新并重启</button>
+          </div>
+        </div>
+
+        <div class="upd-option-card">
+          <div class="upd-option-head">
+            <div>
+              <div class="upd-option-title">
+                <span id="updOpt2Title">GitHub 直连更新 / Git 拉取</span>
+                <span class="pill pill-dim" id="updOpt2Tag">备选</span>
+              </div>
+              <div class="upd-option-desc" id="updOpt2Desc">适合已开代理/梯子或本地 Git 源码部署环境；Git 源码模式仅拉取变更文件（KB 级秒更）。</div>
+            </div>
+            <button id="btnUpdDirectOrGit" type="button" class="btn btn-ghost">直连更新</button>
+          </div>
+        </div>
+
+        <div class="upd-option-card">
+          <div class="upd-option-head">
+            <div>
+              <div class="upd-option-title" id="updOpt3Title">手动安装向导 / 查看发布页</div>
+              <div class="upd-option-desc" id="updOpt3Desc">通过浏览器下载轻量 Setup.exe 覆盖安装，或打开 GitHub Releases 查看全部历史版本与完整说明。</div>
+            </div>
+            <div class="btn-row" style="flex-wrap:wrap">
+              <button id="btnUpdSetupMirror" type="button" class="btn btn-sm btn-ghost">下载 Setup.exe</button>
+              <button id="btnUpdOpenPage" type="button" class="btn btn-sm btn-ghost">打开发布页 ↗</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="updProgressWrap" class="upd-progress-wrap hidden">
+        <div class="upd-progress-meta">
+          <span id="updProgressText">准备下载...</span>
+          <strong id="updProgressPct">0%</strong>
+        </div>
+        <div class="upd-progress-track">
+          <div id="updProgressBar" class="upd-progress-fill" style="width:0%"></div>
+        </div>
+      </div>
+
+      <div class="card-actions" style="justify-content:space-between;flex-wrap:wrap">
+        <button id="btnUpdSkip" type="button" class="btn btn-sm btn-ghost">跳过此版本</button>
+        <button id="btnUpdLater" type="button" class="btn btn-ghost">稍后提醒</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/i18n.js"></script>
   <script src="/app.js"></script>
 </body>
